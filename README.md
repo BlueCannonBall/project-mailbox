@@ -253,6 +253,8 @@ journalctl --user -u project-mailbox-responder-alpha-io -f
 
 The unit restarts on failure. Use `--runner codex` or `--runner antigravity` for those agents. `--force` overwrites an existing unit and env file. `--unit-name` changes the unit name.
 
+The installer is Linux only because it writes a systemd unit. The mailbox and `respond` commands are plain Node and run on macOS and Windows. On macOS use launchd. On Windows use Task Scheduler or a service wrapper. Start with the same `respond` command shown above.
+
 ## Administration
 
 ```sh

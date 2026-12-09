@@ -58,6 +58,7 @@ Live checks are documented in the README. OpenCode read a project folder file an
 ## Known limits
 
 - No TLS. Use Caddy, nginx, or Tailscale.
+- The install-responder command writes systemd units and is Linux only. macOS needs launchd and Windows needs Task Scheduler or a wrapper.
 - No web UI. Admin access is the local CLI.
 - No approval queue, by design. The responder answers automatically.
 - No token budget yet. The message cap and rate limit are the current loop guards.

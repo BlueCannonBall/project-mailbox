@@ -67,6 +67,28 @@ test('install-responder writes a systemd unit and a private env file', () => {
   }
 });
 
+test('install-responder refuses a non Linux platform', () => {
+  const root = mkdtempSync(join(tmpdir(), 'project-mailbox-install-'));
+  const project = join(root, 'alpha.io');
+  mkdirSync(project, { recursive: true });
+
+  try {
+    assert.throws(
+      () =>
+        installResponder({
+          project: 'alpha.io',
+          folder: project,
+          url: 'https://mailbox.example.com/mcp',
+          configHome: join(root, 'config'),
+          platform: 'darwin',
+        }),
+      /systemd unit, which only works on Linux/
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('install-responder writes a placeholder when no token is available', () => {
   const root = mkdtempSync(join(tmpdir(), 'project-mailbox-install-'));
   const configHome = join(root, 'config');

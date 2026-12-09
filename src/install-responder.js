@@ -23,8 +23,14 @@ export function installResponder({
   name,
   token,
   configHome,
+  platform = process.platform,
   force = false,
 }) {
+  if (platform !== 'linux') {
+    throw new Error(
+      'install-responder writes a systemd unit, which only works on Linux. On macOS use launchd. On Windows use Task Scheduler or a service wrapper. The mailbox and respond commands themselves run on any OS with Node 24.'
+    );
+  }
   if (!project) throw new Error('project is required');
   if (!folder) throw new Error('folder is required');
   if (!url) throw new Error('url is required');
