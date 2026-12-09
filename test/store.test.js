@@ -184,7 +184,7 @@ test('one token works across every project the person belongs to', async () => {
     const identity = whoami(ctx.db, ctx.alice);
     assert.deepEqual(
       identity.projects.map((project) => project.project),
-      ['polyweb', 'alpha.io']
+      ['alpha.io', 'polyweb']
     );
 
     const polywebAsk = await ask(ctx.db, ctx.alice, {
