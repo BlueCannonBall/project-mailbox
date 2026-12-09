@@ -26,6 +26,7 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 - `src/project-files.js` is the guarded, read only view of one folder.
 - `src/responder-config.js` builds the temporary responder `opencode.jsonc` and points its file server at `--folder`.
 - `src/responder.js` polls the mailbox, runs an agent, and posts the answer. It supports the opencode, claude, codex, antigravity and command runners.
+- `src/sandbox.js` builds the bubblewrap mount set and the sanitized sandbox environment.
 - `src/install-responder.js` writes the systemd user unit and the private env file.
 - `bin/project-files-mcp.js` is the stdio MCP server for `project_files_list`, `project_files_read`, and `project_files_search`.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
@@ -48,10 +49,12 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 14. The responder runs the child OpenCode with its working directory set to the temporary config folder, not the project. The project file server is rooted at `--folder`. Do not change the working directory to the project or the child will load the project config and escape the tool restrictions.
 15. Only the OpenCode runner has strict file isolation. Codex and Antigravity were tested end to end but their sandbox flags still allow reading outside the project. Do not claim otherwise in docs or logs.
 16. Token usage is recorded only when a runner reports it. Otherwise it is estimated from characters. The budget defaults are 250000 per thread and 1000000 per person per day. Codex can use about 71000 input tokens for one answer.
+17. The bwrap sandbox mounts the project read only at `/project`, the config at `/config`, the repository at `/app` read only, and the runner config under `/sandbox-home`. It must not mount the rest of the user home.
+18. The bwrap sandbox keeps network access for the model API. It is a filesystem and process boundary, not a network boundary. Codex and Antigravity can still read their own mounted auth folders.
 
 ## Testing
 
-`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/project-files.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, and a token budget that stops an answer. `test/install.test.js` covers the systemd unit and private env file. `test/runners.test.js` covers the Codex, Antigravity, OpenCode and Claude command lines and parsers. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/project-files.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. `test/install.test.js` covers the systemd unit and private env file. `test/runners.test.js` covers the Codex, Antigravity, OpenCode and Claude command lines and parsers. `test/sandbox.test.js` covers the bubblewrap mount set and the real home boundary. Run all of them with `npm test`.
 
 Live checks are documented in the README. OpenCode read a project folder file and then failed to read `/etc/passwd`. Codex and Antigravity answered mailbox questions but their shells could read `/etc/passwd`. Do not treat the unit tests alone as proof of agent confinement.
 

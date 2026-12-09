@@ -3,6 +3,12 @@ import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { MailboxError } from './errors.js';
 import { prepareResponderConfig } from './responder-config.js';
+import {
+  assertBwrapAvailable,
+  buildBwrapArgs,
+  prepareSandboxHome,
+  sandboxEnv,
+} from './sandbox.js';
 
 const MAX_PROMPT_CHARS = 60_000;
 
@@ -142,7 +148,7 @@ function parsePlain(stdout, prompt) {
   };
 }
 
-export function buildInvocation({ runner, command, prompt, model, folder }) {
+export function buildInvocation({ runner, command, prompt, model, folder, serverScript }) {
   if (runner === 'opencode') {
     const args = ['run', '--agent', 'responder', '--standalone', '--format', 'json'];
     if (model) args.push('--model', model);
@@ -171,7 +177,8 @@ export function buildInvocation({ runner, command, prompt, model, folder }) {
 
   if (runner === 'codex') {
     if (!folder) throw new Error('codex runner needs the project folder');
-    const server = join(import.meta.dirname, '..', 'bin', 'project-files-mcp.js');
+    const server =
+      serverScript ?? join(import.meta.dirname, '..', 'bin', 'project-files-mcp.js');
     const mcpConfig = `mcp_servers.project_files={command="node",args=[${JSON.stringify(server)}, ${JSON.stringify('--root')}, ${JSON.stringify(folder)}]}`;
     const args = [
       'exec',
@@ -289,6 +296,10 @@ async function answerThread({
   client,
   configDir,
   folder,
+  sandboxProject,
+  sandbox,
+  sandboxHome,
+  repo,
   project,
   member,
   runner,
@@ -373,27 +384,57 @@ async function answerThread({
     }
 
     const prompt = buildPrompt({ project, member, thread: thread.thread, messages, latestPeer });
-    const invocation = buildInvocation({ runner, command, prompt, model, folder });
+    const invocation = buildInvocation({
+      runner,
+      command,
+      prompt,
+      model,
+      folder: sandboxProject,
+      serverScript: sandbox === 'bwrap' ? '/app/bin/project-files-mcp.js' : undefined,
+    });
 
     log(logger, 'answer_start', {
       thread_id: thread.thread.id,
       message_id: latest.id,
       runner,
+      sandbox,
     });
+
+    let commandToRun = invocation.command;
+    let argsToRun = invocation.args;
+    let envToRun = {
+      ...process.env,
+      OPENCODE_DISABLE_CLAUDE_CODE: '1',
+      OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: '1',
+      OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1',
+    };
+
+    if (sandbox === 'bwrap') {
+      const insideEnv = sandboxEnv({
+        OPENCODE_DISABLE_CLAUDE_CODE: '1',
+        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: '1',
+        OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1',
+      });
+      const bwrapArgs = buildBwrapArgs({
+        project: folder,
+        repo,
+        configDir,
+        sandboxHome,
+        env: insideEnv,
+      });
+      commandToRun = 'bwrap';
+      argsToRun = [...bwrapArgs, invocation.command, ...invocation.args];
+      envToRun = process.env;
+    }
 
     let result;
     try {
       const { stdout, stderr } = await runProcess({
-        command: invocation.command,
-        args: invocation.args,
+        command: commandToRun,
+        args: argsToRun,
         cwd: configDir,
         timeoutMs,
-        env: {
-          ...process.env,
-          OPENCODE_DISABLE_CLAUDE_CODE: '1',
-          OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: '1',
-          OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1',
-        },
+        env: envToRun,
       });
       const parsed = invocation.parse(stdout, prompt);
       if (!parsed.text) {
@@ -452,6 +493,8 @@ export async function runResponder({
   runner = 'opencode',
   model,
   command,
+  sandbox = 'none',
+  home,
   intervalMs = 10_000,
   timeoutMs = 180_000,
   maxAnswers = Infinity,
@@ -464,16 +507,28 @@ export async function runResponder({
   if (!token) throw new MailboxError('MAILBOX_TOKEN is required', 'INVALID');
   if (!project) throw new MailboxError('project is required', 'INVALID');
   if (!folder) throw new MailboxError('project folder is required', 'INVALID');
+  if (!['none', 'bwrap'].includes(sandbox)) {
+    throw new MailboxError(`unknown sandbox ${sandbox}`, 'INVALID');
+  }
+  if (sandbox === 'bwrap') assertBwrapAvailable();
 
-  const prepared = prepareResponderConfig(folder, { model });
+  const repo = join(import.meta.dirname, '..');
+  const sandboxed = sandbox === 'bwrap';
+  const prepared = prepareResponderConfig(folder, {
+    model,
+    rootOverride: sandboxed ? '/project' : undefined,
+    serverScriptOverride: sandboxed ? '/app/bin/project-files-mcp.js' : undefined,
+  });
+  const sandboxHome = sandboxed ? prepareSandboxHome({ runner, home }) : null;
+  const sandboxProject = sandboxed ? '/project' : prepared.root;
 
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   const client = new Client({ name: 'project-mailbox-responder', version: '0.2.0' });
 
-  await client.connect(transport);
   try {
+    await client.connect(transport);
     const identity = (
       await client.callTool({ name: 'whoami', arguments: { project } })
     ).structuredContent;
@@ -495,6 +550,7 @@ export async function runResponder({
       member: identity.member,
       folder: prepared.root,
       runner,
+      sandbox,
       interval_seconds: Math.round(intervalMs / 1000),
     });
 
@@ -505,6 +561,10 @@ export async function runResponder({
         client,
         configDir: prepared.configDir,
         folder: prepared.root,
+        sandboxProject,
+        sandbox,
+        sandboxHome,
+        repo,
         project,
         member: identity.member,
         runner,
@@ -522,6 +582,7 @@ export async function runResponder({
       await sleep(intervalMs);
     }
   } finally {
+    sandboxHome?.cleanup();
     prepared.cleanup();
     await client.close();
   }

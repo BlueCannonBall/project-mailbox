@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,8 @@ import { openDatabase } from '../src/db.js';
 import { addMember, addPerson, createProject, issueToken } from '../src/store.js';
 import { startServer } from '../src/server.js';
 import { runResponder } from '../src/responder.js';
+
+const hasBwrap = spawnSync('bwrap', ['--version']).status === 0;
 
 function seed(dbPath) {
   const db = openDatabase(dbPath);
@@ -343,6 +345,71 @@ test('two responders on the same thread do not answer each other in a loop', asy
     assert.equal(thread.messages.length, 2);
     assert.equal(thread.messages[1].from, 'bob');
     assert.equal(thread.messages[1].body, 'Bob answer');
+  } finally {
+    for (const client of clients) await client.close();
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the responder runs its command inside bwrap with only the project visible', { skip: !hasBwrap }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
+  const dbPath = join(dir, 'mailbox.db');
+  const project = join(dir, 'project');
+  const home = join(dir, 'home');
+  const tokens = seed(dbPath);
+  mkdirSync(join(home, '.ssh'), { recursive: true });
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(home, '.ssh', 'secret'), 'HOME_SECRET\n');
+  writeFileSync(join(project, 'README.md'), 'PROJECT_NOTE\n');
+
+  const instance = await startServer({
+    dbPath,
+    host: '127.0.0.1',
+    port: 0,
+    allowedHosts: ['localhost'],
+    quiet: true,
+  });
+
+  const clients = [];
+  try {
+    const alice = await connect(instance.url, tokens.alice);
+    clients.push(alice);
+    const asked = (
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'Read the project note' },
+      })
+    ).structuredContent;
+
+    await runResponder({
+      url: `${instance.url}/mcp`,
+      token: tokens.bob,
+      project: 'alpha.io',
+      member: 'bob',
+      folder: project,
+      home,
+      sandbox: 'bwrap',
+      runner: 'command',
+      command: [
+        '/bin/sh',
+        '-c',
+        'cat /project/README.md; cat "$HOME/.ssh/secret" 2>/dev/null || echo BLOCKED',
+      ],
+      once: true,
+      logger: quietLogger(),
+    });
+
+    const thread = (
+      await alice.callTool({
+        name: 'read_thread',
+        arguments: { thread_id: asked.thread_id },
+      })
+    ).structuredContent;
+    assert.equal(thread.messages.length, 2);
+    assert.match(thread.messages[1].body, /PROJECT_NOTE/);
+    assert.match(thread.messages[1].body, /BLOCKED/);
+    assert.doesNotMatch(thread.messages[1].body, /HOME_SECRET/);
   } finally {
     for (const client of clients) await client.close();
     await instance.close();

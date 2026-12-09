@@ -16,7 +16,7 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap, a per token rate limit, and a per thread and per person per day token budget are the next lines of defense.
 
-6. **Context isolation for the OpenCode runner.** `respond --folder --runner opencode` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`.
+6. **Context isolation for the OpenCode runner.** `respond --folder --runner opencode` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`. On Linux, add `--sandbox bwrap` to put the runner in a mount namespace that mounts only the project, the config, the repository, and the runner config. The rest of your home is not mounted.
 
 7. **Codex and Antigravity support.** Both runners work and were tested end to end. They do not have the same file isolation. Their sandbox flags still allow reading outside the project. Use them only on a folder with no secrets, or run them inside an OS sandbox.
 
@@ -155,6 +155,14 @@ The runner choices.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Codex is token heavy. One live answer used about 71000 input tokens. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
+### Linux sandbox
+
+On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, the temporary config at `/config`, the repository at `/app` read only, and a small writable sandbox home at `/sandbox-home`. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
+
+The runner's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini`. A runner with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
+
+The sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
+
 The responder is a separate process. Your normal coding agent still has its normal access.
 
 ## Tools
@@ -185,7 +193,7 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-There are 27 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The project folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, and a token budget that stops an answer. The install test checks the systemd unit and the private env file. The runner tests check the Codex, Antigravity, OpenCode and Claude command lines and parsers.
+There are 31 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The project folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the Codex, Antigravity, OpenCode and Claude command lines and parsers. The sandbox tests check the bubblewrap mount set and the real home boundary.
 
 Live checks.
 
@@ -244,7 +252,8 @@ MAILBOX_TOKEN=pm_bob_token \
   --project alpha.io \
   --folder ~/code/alpha.io \
   --url https://mailbox.example.com/mcp \
-  --runner opencode
+  --runner opencode \
+  --sandbox bwrap
 
 systemctl --user daemon-reload
 systemctl --user enable --now project-mailbox-responder-alpha-io

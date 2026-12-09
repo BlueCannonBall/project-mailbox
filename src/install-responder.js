@@ -20,6 +20,7 @@ export function installResponder({
   member,
   model,
   runner = 'opencode',
+  sandbox = 'none',
   name,
   token,
   configHome,
@@ -72,6 +73,7 @@ export function installResponder({
   ];
   if (member) args.push('--member', member);
   if (model) args.push('--model', model);
+  if (sandbox && sandbox !== 'none') args.push('--sandbox', sandbox);
 
   const unit = `[Unit]
 Description=project-mailbox responder for ${project}

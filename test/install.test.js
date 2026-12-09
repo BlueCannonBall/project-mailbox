@@ -18,6 +18,7 @@ test('install-responder writes a systemd unit and a private env file', () => {
       folder: project,
       url: 'https://mailbox.example.com/mcp',
       token: 'pm_test_token',
+      sandbox: 'bwrap',
       configHome,
     });
 
@@ -33,6 +34,7 @@ test('install-responder writes a systemd unit and a private env file', () => {
       new RegExp(`"--folder" "${realpathSync(project).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)
     );
     assert.match(unit, /"--url" "https:\/\/mailbox\.example\.com\/mcp"/);
+    assert.match(unit, /"--sandbox" "bwrap"/);
     assert.match(unit, /Restart=on-failure/);
     assert.match(unit, new RegExp(`EnvironmentFile=${result.envPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
 

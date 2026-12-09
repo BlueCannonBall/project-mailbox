@@ -51,6 +51,7 @@ Options:
   --member M             Optional member name check for respond
   --folder DIR           Project folder the responder may read
   --runner NAME          Responder runner. opencode, claude, codex, antigravity, or command. Default: opencode
+  --sandbox NAME         Runner sandbox. none or bwrap. Default: none
   --command JSON         JSON array for a custom runner. The prompt is appended
   --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
   --url URL              Mailbox MCP endpoint. Default: MAILBOX_URL or http://127.0.0.1:8787/mcp
@@ -203,6 +204,7 @@ async function main() {
       member: { type: 'string' },
       folder: { type: 'string' },
       runner: { type: 'string' },
+      sandbox: { type: 'string' },
       command: { type: 'string' },
       'token-file': { type: 'string' },
       url: { type: 'string' },
@@ -291,6 +293,7 @@ async function main() {
       member: values.member,
       model: values.model,
       runner: values.runner ?? 'opencode',
+      sandbox: values.sandbox ?? 'none',
       name: values['unit-name'],
       force: values.force ?? false,
     });
@@ -330,6 +333,7 @@ async function main() {
       member: values.member,
       folder: values.folder,
       runner: values.runner ?? 'opencode',
+      sandbox: values.sandbox ?? 'none',
       model: values.model,
       command: customCommand,
       intervalMs: numberOption(values.interval, 10) * 1000,

@@ -63,15 +63,23 @@ export function buildResponderConfig({ root, serverScript, model }) {
   return config;
 }
 
-export function prepareResponderConfig(folder, { model, baseDir } = {}) {
+export function prepareResponderConfig(
+  folder,
+  { model, baseDir, rootOverride, serverScriptOverride } = {}
+) {
   const root = realpathSync(resolve(folder));
   if (!statSync(root).isDirectory()) {
     throw new Error(`not a directory: ${folder}`);
   }
 
   const configDir = mkdtempSync(join(baseDir ?? tmpdir(), 'project-mailbox-responder-'));
-  const serverScript = resolve(import.meta.dirname, '../bin/project-files-mcp.js');
-  const config = buildResponderConfig({ root, serverScript, model });
+  const serverScript =
+    serverScriptOverride ?? resolve(import.meta.dirname, '../bin/project-files-mcp.js');
+  const config = buildResponderConfig({
+    root: rootOverride ?? root,
+    serverScript,
+    model,
+  });
   const configPath = join(configDir, 'opencode.jsonc');
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 
