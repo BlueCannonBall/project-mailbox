@@ -65,9 +65,20 @@ CREATE TABLE IF NOT EXISTS reads (
   updated_at TEXT NOT NULL,
   PRIMARY KEY(thread_id, member_id)
 );
+
+CREATE TABLE IF NOT EXISTS usage (
+  id INTEGER PRIMARY KEY,
+  member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  model TEXT,
+  created_at TEXT NOT NULL
+);
 `;
 
-const INDEXES = `
+const INDEXES_CORE = `
 CREATE UNIQUE INDEX IF NOT EXISTS members_project_person
   ON members(project_id, person_id);
 CREATE INDEX IF NOT EXISTS members_person
@@ -82,6 +93,13 @@ CREATE INDEX IF NOT EXISTS tokens_hash
   ON tokens(token_hash);
 CREATE INDEX IF NOT EXISTS tokens_person
   ON tokens(person_id);
+`;
+
+const INDEXES_USAGE = `
+CREATE INDEX IF NOT EXISTS usage_thread
+  ON usage(thread_id);
+CREATE INDEX IF NOT EXISTS usage_member_time
+  ON usage(member_id, created_at);
 `;
 
 function columns(db, table) {
@@ -162,8 +180,33 @@ function migrateV1ToV2(db) {
       }
     }
 
-    db.exec(INDEXES);
+    db.exec(INDEXES_CORE);
     db.exec('PRAGMA user_version = 2');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function migrateV2ToV3(db) {
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS usage (
+        id INTEGER PRIMARY KEY,
+        member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        model TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS usage_thread ON usage(thread_id);
+      CREATE INDEX IF NOT EXISTS usage_member_time ON usage(member_id, created_at);
+    `);
+    db.exec('PRAGMA user_version = 3');
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -183,13 +226,18 @@ export function openDatabase(path) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version === 0) {
     db.exec(SCHEMA);
-    db.exec(INDEXES);
-    db.exec('PRAGMA user_version = 2');
+    db.exec(INDEXES_CORE);
+    db.exec(INDEXES_USAGE);
+    db.exec('PRAGMA user_version = 3');
   } else if (version === 1) {
     migrateV1ToV2(db);
+    migrateV2ToV3(db);
   } else if (version === 2) {
+    migrateV2ToV3(db);
+  } else if (version === 3) {
     db.exec(SCHEMA);
-    db.exec(INDEXES);
+    db.exec(INDEXES_CORE);
+    db.exec(INDEXES_USAGE);
   } else {
     db.close();
     throw new Error(`database schema version ${version} is newer than this program`);

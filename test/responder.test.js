@@ -349,3 +349,70 @@ test('two responders on the same thread do not answer each other in a loop', asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the responder skips a thread that is over its token budget', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
+  const dbPath = join(dir, 'mailbox.db');
+  const folder = join(dir, 'project-files');
+  const tokens = seed(dbPath);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'notes\n');
+
+  const instance = await startServer({
+    dbPath,
+    host: '127.0.0.1',
+    port: 0,
+    allowedHosts: ['localhost'],
+    quiet: true,
+  });
+
+  const clients = [];
+  try {
+    const alice = await connect(instance.url, tokens.alice);
+    clients.push(alice);
+    const asked = (
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'Budget question' },
+      })
+    ).structuredContent;
+
+    await alice.callTool({
+      name: 'reply',
+      arguments: {
+        thread_id: asked.thread_id,
+        text: 'Huge prior spend',
+        input_tokens: 999_999,
+        output_tokens: 0,
+        model: 'test-model',
+      },
+    });
+
+    await runResponder({
+      url: `${instance.url}/mcp`,
+      token: tokens.bob,
+      project: 'alpha.io',
+      member: 'bob',
+      folder,
+      runner: 'command',
+      command: [process.execPath, '-e', "process.stdout.write('should not answer')"],
+      once: true,
+      maxTokensPerThread: 1000,
+      maxTokensPerDay: 1_000_000,
+      logger: quietLogger(),
+    });
+
+    const thread = (
+      await alice.callTool({
+        name: 'read_thread',
+        arguments: { thread_id: asked.thread_id },
+      })
+    ).structuredContent;
+    assert.equal(thread.messages.length, 2);
+    assert.equal(thread.messages[1].body, 'Huge prior spend');
+  } finally {
+    for (const client of clients) await client.close();
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

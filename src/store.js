@@ -422,7 +422,13 @@ export async function ask(
   return result;
 }
 
-export function reply(db, auth, threadId, text, { maxMessages = 40 } = {}) {
+export function reply(
+  db,
+  auth,
+  threadId,
+  text,
+  { maxMessages = 40, inputTokens = 0, outputTokens = 0, model = null } = {}
+) {
   const { thread, me } = getThreadForPerson(db, auth, threadId);
   if (thread.status === 'closed') {
     throw new MailboxError(`thread ${thread.id} is closed`, 'CONFLICT');
@@ -448,6 +454,16 @@ export function reply(db, auth, threadId, text, { maxMessages = 40 } = {}) {
     thread.id
   );
   markRead(db, thread.id, me.id, messageId);
+
+  const input = Math.max(0, Math.floor(Number(inputTokens) || 0));
+  const output = Math.max(0, Math.floor(Number(outputTokens) || 0));
+  if (input > 0 || output > 0 || model) {
+    db.prepare(
+      `INSERT INTO usage
+       (member_id, thread_id, message_id, input_tokens, output_tokens, model, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(me.id, thread.id, messageId, input, output, model ?? null, at);
+  }
 
   const other = membershipRow(db, otherId);
   return {
@@ -633,6 +649,46 @@ export function closeThread(db, auth, threadId) {
   return { thread_id: thread.id, status: 'closed', changed: true };
 }
 
+function summarizeUsage(db, where, params) {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens,
+              COALESCE(SUM(output_tokens), 0) AS output_tokens,
+              COUNT(*) AS answers
+       FROM usage WHERE ${where}`
+    )
+    .get(...params);
+  const input = Number(row.input_tokens);
+  const output = Number(row.output_tokens);
+  return {
+    input_tokens: input,
+    output_tokens: output,
+    tokens: input + output,
+    answers: Number(row.answers),
+  };
+}
+
+export function usage(db, auth, { project, threadId } = {}) {
+  const me = resolveProject(db, auth, project);
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  let thread = null;
+  if (threadId != null) {
+    const { thread: row } = getThreadForPerson(db, auth, threadId);
+    thread = {
+      ...summarizeUsage(db, 'thread_id = ?', [row.id]),
+      thread_id: row.id,
+    };
+  }
+
+  return {
+    project: me.project_slug,
+    thread,
+    day: summarizeUsage(db, 'member_id = ? AND created_at >= ?', [me.id, since]),
+    total: summarizeUsage(db, 'member_id = ?', [me.id]),
+  };
+}
+
 export function whoami(db, auth, { project } = {}) {
   const memberships = membershipsForPerson(db, auth.personId);
   const projects = memberships.map((member) => ({
@@ -661,6 +717,71 @@ export function whoami(db, auth, { project } = {}) {
     person: auth.personName,
     person_display: auth.personDisplay,
     projects,
+  };
+}
+
+export function status(db, projectSlug) {
+  const people = Number(db.prepare('SELECT COUNT(*) AS count FROM people').get().count);
+  const projects = db.prepare('SELECT * FROM projects ORDER BY slug').all();
+
+  const summaries = projects.map((project) => {
+    const members = Number(
+      db.prepare('SELECT COUNT(*) AS count FROM members WHERE project_id = ?').get(project.id).count
+    );
+    const openThreads = Number(
+      db
+        .prepare("SELECT COUNT(*) AS count FROM threads WHERE project_id = ? AND status = 'open'")
+        .get(project.id).count
+    );
+    const waitingThreads = Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM threads WHERE project_id = ? AND status = 'open' AND recipient = next_member"
+        )
+        .get(project.id).count
+    );
+    return {
+      slug: project.slug,
+      name: project.name,
+      members,
+      open_threads: openThreads,
+      waiting_threads: waitingThreads,
+    };
+  });
+
+  if (!projectSlug) {
+    return { people, projects: summaries };
+  }
+
+  const project = getProjectBySlug(db, projectSlug);
+  if (!project) throw new MailboxError(`no project ${projectSlug}`, 'NOT_FOUND');
+  const members = listMembers(db, projectSlug);
+  const threads = db
+    .prepare(
+      `SELECT t.id, t.subject, t.status, t.created_at, t.updated_at,
+              c.name AS created_by, r.name AS recipient, n.name AS next_member
+       FROM threads t
+       JOIN members c ON c.id = t.created_by
+       LEFT JOIN members r ON r.id = t.recipient
+       LEFT JOIN members n ON n.id = t.next_member
+       WHERE t.project_id = ?
+       ORDER BY t.updated_at DESC
+       LIMIT 50`
+    )
+    .all(project.id)
+    .map((thread) => ({
+      ...thread,
+      waiting_for:
+        thread.status === 'open' && thread.recipient === thread.next_member
+          ? thread.next_member
+          : null,
+    }));
+
+  return {
+    project: project.slug,
+    name: project.name,
+    members,
+    threads,
   };
 }
 

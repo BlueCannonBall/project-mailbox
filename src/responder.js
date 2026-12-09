@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { MailboxError } from './errors.js';
 import { prepareResponderConfig } from './responder-config.js';
@@ -19,8 +20,15 @@ function log(logger, event, data) {
   );
 }
 
-function parseOpencodeJsonl(stdout) {
+function estimateTokens(text) {
+  return Math.max(1, Math.ceil(String(text ?? '').length / 4));
+}
+
+function parseOpencodeJsonl(stdout, prompt) {
   const texts = [];
+  let inputTokens = 0;
+  let outputTokens = 0;
+
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue;
     try {
@@ -28,25 +36,113 @@ function parseOpencodeJsonl(stdout) {
       if (event.type === 'text' && event.part?.type === 'text' && event.part.text) {
         texts.push(event.part.text);
       }
+      if (event.type === 'step_finish' && event.part?.tokens) {
+        inputTokens += Number(event.part.tokens.input) || 0;
+        outputTokens +=
+          (Number(event.part.tokens.output) || 0) + (Number(event.part.tokens.reasoning) || 0);
+      }
     } catch {
       // Ignore non JSON lines that the runner may print.
     }
   }
-  return texts.join('\n').trim();
+
+  const text = texts.join('\n').trim();
+  return {
+    text,
+    inputTokens: inputTokens || estimateTokens(prompt),
+    outputTokens: outputTokens || estimateTokens(text),
+  };
 }
 
-function parseClaudeJson(stdout) {
+function parseClaudeJson(stdout, prompt) {
+  let text = stdout.trim();
+  let inputTokens = 0;
+  let outputTokens = 0;
+
   try {
     const parsed = JSON.parse(stdout);
-    if (typeof parsed.result === 'string') return parsed.result.trim();
-    if (typeof parsed.text === 'string') return parsed.text.trim();
+    if (typeof parsed.result === 'string') text = parsed.result.trim();
+    else if (typeof parsed.text === 'string') text = parsed.text.trim();
+    inputTokens = Number(parsed.usage?.input_tokens) || 0;
+    outputTokens = Number(parsed.usage?.output_tokens) || 0;
   } catch {
     // Fall through to plain text.
   }
-  return stdout.trim();
+
+  return {
+    text,
+    inputTokens: inputTokens || estimateTokens(prompt),
+    outputTokens: outputTokens || estimateTokens(text),
+  };
 }
 
-function invocationFor({ runner, command, prompt, model }) {
+function parseCodexJsonl(stdout, prompt) {
+  const texts = [];
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  for (const line of stdout.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line);
+      if (
+        event.type === 'item.completed' &&
+        event.item?.type === 'agent_message' &&
+        event.item.text
+      ) {
+        texts.push(event.item.text);
+      }
+      if (event.type === 'turn.completed' && event.usage) {
+        inputTokens += Number(event.usage.input_tokens) || 0;
+        outputTokens +=
+          (Number(event.usage.output_tokens) || 0) +
+          (Number(event.usage.reasoning_output_tokens) || 0);
+      }
+    } catch {
+      // Ignore non JSON lines that the runner may print.
+    }
+  }
+
+  const text = texts.join('\n').trim();
+  return {
+    text,
+    inputTokens: inputTokens || estimateTokens(prompt),
+    outputTokens: outputTokens || estimateTokens(text),
+  };
+}
+
+function parseAntigravityJson(stdout, prompt) {
+  let text = stdout.trim();
+  let inputTokens = 0;
+  let outputTokens = 0;
+
+  try {
+    const parsed = JSON.parse(stdout);
+    if (typeof parsed.response === 'string') text = parsed.response.trim();
+    inputTokens = Number(parsed.usage?.input_tokens) || 0;
+    outputTokens =
+      (Number(parsed.usage?.output_tokens) || 0) + (Number(parsed.usage?.thinking_tokens) || 0);
+  } catch {
+    // Fall through to plain text.
+  }
+
+  return {
+    text,
+    inputTokens: inputTokens || estimateTokens(prompt),
+    outputTokens: outputTokens || estimateTokens(text),
+  };
+}
+
+function parsePlain(stdout, prompt) {
+  const text = stdout.trim();
+  return {
+    text,
+    inputTokens: estimateTokens(prompt),
+    outputTokens: estimateTokens(text),
+  };
+}
+
+export function buildInvocation({ runner, command, prompt, model, folder }) {
   if (runner === 'opencode') {
     const args = ['run', '--agent', 'responder', '--standalone', '--format', 'json'];
     if (model) args.push('--model', model);
@@ -73,6 +169,37 @@ function invocationFor({ runner, command, prompt, model }) {
     };
   }
 
+  if (runner === 'codex') {
+    if (!folder) throw new Error('codex runner needs the project folder');
+    const server = join(import.meta.dirname, '..', 'bin', 'project-files-mcp.js');
+    const mcpConfig = `mcp_servers.project_files={command="node",args=[${JSON.stringify(server)}, ${JSON.stringify('--root')}, ${JSON.stringify(folder)}]}`;
+    const args = [
+      'exec',
+      '--json',
+      '--ignore-user-config',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '-c',
+      'approval_policy="never"',
+      '-c',
+      mcpConfig,
+      '-C',
+      folder,
+    ];
+    if (model) args.push('-m', model);
+    args.push(prompt);
+    return { command: 'codex', args, parse: parseCodexJsonl };
+  }
+
+  if (runner === 'antigravity' || runner === 'agy') {
+    if (!folder) throw new Error('antigravity runner needs the project folder');
+    const args = ['--output-format', 'json', '--sandbox', '--add-dir', folder];
+    if (model) args.push('--model', model);
+    args.push(`--print=${prompt}`);
+    return { command: 'agy', args, parse: parseAntigravityJson };
+  }
+
   if (runner === 'command') {
     if (!Array.isArray(command) || command.length === 0) {
       throw new Error('--command must be a non empty JSON array');
@@ -80,7 +207,7 @@ function invocationFor({ runner, command, prompt, model }) {
     return {
       command: command[0],
       args: [...command.slice(1), prompt],
-      parse: (stdout) => stdout.trim(),
+      parse: parsePlain,
     };
   }
 
@@ -161,6 +288,7 @@ Reply with the answer only. No preamble.`;
 async function answerThread({
   client,
   configDir,
+  folder,
   project,
   member,
   runner,
@@ -168,6 +296,8 @@ async function answerThread({
   command,
   timeoutMs,
   maxAttempts,
+  maxTokensPerThread,
+  maxTokensPerDay,
   attempts,
   logger,
 }) {
@@ -221,8 +351,29 @@ async function answerThread({
       continue;
     }
 
+    const spend = await client.callTool({
+      name: 'usage',
+      arguments: { project, thread_id: thread.thread.id },
+    });
+    if (!spend.isError && spend.structuredContent) {
+      const threadTokens = spend.structuredContent.thread?.tokens ?? 0;
+      const dayTokens = spend.structuredContent.day?.tokens ?? 0;
+      if (threadTokens >= maxTokensPerThread || dayTokens >= maxTokensPerDay) {
+        attempts.set(attemptKey, maxAttempts);
+        log(logger, 'budget_exhausted', {
+          thread_id: thread.thread.id,
+          message_id: latest.id,
+          thread_tokens: threadTokens,
+          day_tokens: dayTokens,
+          max_tokens_per_thread: maxTokensPerThread,
+          max_tokens_per_day: maxTokensPerDay,
+        });
+        continue;
+      }
+    }
+
     const prompt = buildPrompt({ project, member, thread: thread.thread, messages, latestPeer });
-    const invocation = invocationFor({ runner, command, prompt, model });
+    const invocation = buildInvocation({ runner, command, prompt, model, folder });
 
     log(logger, 'answer_start', {
       thread_id: thread.thread.id,
@@ -244,11 +395,11 @@ async function answerThread({
           OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1',
         },
       });
-      const text = invocation.parse(stdout);
-      if (!text) {
+      const parsed = invocation.parse(stdout, prompt);
+      if (!parsed.text) {
         throw new Error(`runner produced no answer${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ''}`);
       }
-      result = text;
+      result = parsed;
     } catch (error) {
       attempts.set(attemptKey, attemptCount + 1);
       log(logger, 'answer_error', {
@@ -260,10 +411,15 @@ async function answerThread({
       continue;
     }
 
-    const reply = await client.callTool({
-      name: 'reply',
-      arguments: { thread_id: thread.thread.id, text: result },
-    });
+    const replyArgs = {
+      thread_id: thread.thread.id,
+      text: result.text,
+      input_tokens: result.inputTokens,
+      output_tokens: result.outputTokens,
+    };
+    if (model) replyArgs.model = model;
+
+    const reply = await client.callTool({ name: 'reply', arguments: replyArgs });
     if (reply.isError) {
       log(logger, 'reply_error', {
         thread_id: thread.thread.id,
@@ -278,7 +434,9 @@ async function answerThread({
     log(logger, 'answer_sent', {
       thread_id: thread.thread.id,
       message_id: latest.id,
-      chars: result.length,
+      chars: result.text.length,
+      input_tokens: result.inputTokens,
+      output_tokens: result.outputTokens,
     });
   }
 
@@ -298,6 +456,8 @@ export async function runResponder({
   timeoutMs = 180_000,
   maxAnswers = Infinity,
   maxAttempts = 3,
+  maxTokensPerThread = 20_000,
+  maxTokensPerDay = 200_000,
   once = false,
   logger = console,
 }) {
@@ -344,6 +504,7 @@ export async function runResponder({
       const count = await answerThread({
         client,
         configDir: prepared.configDir,
+        folder: prepared.root,
         project,
         member: identity.member,
         runner,
@@ -351,6 +512,8 @@ export async function runResponder({
         command,
         timeoutMs,
         maxAttempts,
+        maxTokensPerThread,
+        maxTokensPerDay,
         attempts,
         logger,
       });

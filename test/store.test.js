@@ -15,6 +15,8 @@ import {
   readThread,
   reply,
   revokeToken,
+  status,
+  usage,
   waitForReply,
   whoami,
 } from '../src/store.js';
@@ -247,6 +249,62 @@ test('a third project member cannot read or answer a thread between two others',
       waitingForMe: true,
     });
     assert.equal(carolWaitingAfterReply.threads.length, 0);
+  } finally {
+    ctx.close();
+  }
+});
+
+test('status reports projects, members and waiting threads', async () => {
+  const ctx = setup();
+  try {
+    const overview = status(ctx.db);
+    assert.equal(overview.people, 3);
+    assert.equal(overview.projects.find((project) => project.slug === 'alpha.io').waiting_threads, 0);
+
+    const asked = await ask(ctx.db, ctx.alice, {
+      project: 'alpha.io',
+      question: 'Status question',
+    });
+    const detail = status(ctx.db, 'alpha.io');
+    assert.equal(detail.threads.length, 1);
+    assert.equal(detail.threads[0].waiting_for, 'bob');
+
+    reply(ctx.db, ctx.bob, asked.thread_id, 'Status answer');
+    const answered = status(ctx.db, 'alpha.io');
+    assert.equal(answered.threads[0].waiting_for, null);
+  } finally {
+    ctx.close();
+  }
+});
+
+test('usage records tokens and reports thread, day and total', async () => {
+  const ctx = setup();
+  try {
+    const asked = await ask(ctx.db, ctx.alice, {
+      project: 'alpha.io',
+      question: 'Usage question',
+    });
+    reply(ctx.db, ctx.bob, asked.thread_id, 'Usage answer', {
+      inputTokens: 100,
+      outputTokens: 50,
+      model: 'test-model',
+    });
+
+    const bobUsage = usage(ctx.db, ctx.bob, {
+      project: 'alpha.io',
+      threadId: asked.thread_id,
+    });
+    assert.equal(bobUsage.thread.tokens, 150);
+    assert.equal(bobUsage.day.tokens, 150);
+    assert.equal(bobUsage.total.tokens, 150);
+    assert.equal(bobUsage.total.answers, 1);
+
+    const aliceUsage = usage(ctx.db, ctx.alice, {
+      project: 'alpha.io',
+      threadId: asked.thread_id,
+    });
+    assert.equal(aliceUsage.thread.tokens, 150);
+    assert.equal(aliceUsage.day.tokens, 0);
   } finally {
     ctx.close();
   }

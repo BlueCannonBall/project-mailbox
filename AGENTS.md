@@ -12,6 +12,8 @@ node bin/mailbox.js project add alpha.io --name Alpha
 node bin/mailbox.js member add alpha.io alice --display Alice
 node bin/mailbox.js token issue alice
 MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --folder ~/code/alpha.io
+node bin/mailbox.js status alpha.io
+node bin/mailbox.js install-responder --project alpha.io --folder ~/code/alpha.io --url https://mailbox.example.com/mcp
 node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 ```
 
@@ -23,7 +25,8 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 - `src/server.js` verifies bearer tokens, checks Host and Origin, then hands the request to `createMcpHandler` and `toNodeHandler`.
 - `src/project-files.js` is the guarded, read only view of one folder.
 - `src/responder-config.js` builds the temporary responder `opencode.jsonc` and points its file server at `--folder`.
-- `src/responder.js` polls the mailbox, runs a confined agent, and posts the answer.
+- `src/responder.js` polls the mailbox, runs an agent, and posts the answer. It supports the opencode, claude, codex, antigravity and command runners.
+- `src/install-responder.js` writes the systemd user unit and the private env file.
 - `bin/project-files-mcp.js` is the stdio MCP server for `project_files_list`, `project_files_read`, and `project_files_search`.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
 
@@ -43,12 +46,14 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 12. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
 13. The generated temporary `opencode.jsonc` must keep a final `*` deny followed by a `project_files_*` allow, and must keep `mcp.use *` denied with `project_files` allowed. The live tool list should contain only the three project file tools.
 14. The responder runs the child OpenCode with its working directory set to the temporary config folder, not the project. The project file server is rooted at `--folder`. Do not change the working directory to the project or the child will load the project config and escape the tool restrictions.
+15. Only the OpenCode runner has strict file isolation. Codex and Antigravity were tested end to end but their sandbox flags still allow reading outside the project. Do not claim otherwise in docs or logs.
+16. Token usage is recorded only when a runner reports it. Otherwise it is estimated from characters. The budget defaults are 20000 per thread and 200000 per person per day.
 
 ## Testing
 
-`test/store.test.js` covers the data layer, one token across projects, thread privacy and turn state. `test/migration.test.js` covers the version 1 to version 2 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/project-files.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, and two responders that do not answer each other in a loop. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/project-files.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, and a token budget that stops an answer. `test/install.test.js` covers the systemd unit and private env file. `test/runners.test.js` covers the Codex, Antigravity, OpenCode and Claude command lines and parsers. Run all of them with `npm test`.
 
-A live OpenCode check is documented in the README. It read a project folder file and then failed to read `/etc/passwd`. Do not treat the unit tests alone as proof of agent confinement.
+Live checks are documented in the README. OpenCode read a project folder file and then failed to read `/etc/passwd`. Codex and Antigravity answered mailbox questions but their shells could read `/etc/passwd`. Do not treat the unit tests alone as proof of agent confinement.
 
 ## Known limits
 
@@ -57,5 +62,6 @@ A live OpenCode check is documented in the README. It read a project folder file
 - No approval queue, by design. The responder answers automatically.
 - No token budget yet. The message cap and rate limit are the current loop guards.
 - No OS sandbox around the runner. The project file tools confine the model, not the process.
-- The Claude runner is implemented but untested. `agy`, Codex, Hermes and Grok Build need runners and confinement tests.
+- The Claude runner is implemented but untested. Hermes and Grok Build need runners.
+- Codex and Antigravity can read outside the project with their current flags. Use them only on folders with no secrets, or add an OS sandbox.
 - Plaintext at rest. The relay operator can read every message.

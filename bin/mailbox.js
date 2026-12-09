@@ -3,12 +3,14 @@ import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { openDatabase } from '../src/db.js';
+import { installResponder } from '../src/install-responder.js';
 import { runResponder } from '../src/responder.js';
 import { startServer } from '../src/server.js';
 import {
   addMember,
   addPerson,
   createProject,
+  getProjectBySlug,
   issueToken,
   listMembers,
   listPeople,
@@ -16,6 +18,7 @@ import {
   listTokens,
   projectLog,
   revokeToken,
+  status,
 } from '../src/store.js';
 
 const HELP = `project-mailbox
@@ -34,6 +37,8 @@ Usage:
   project-mailbox token list [person]
   project-mailbox token revoke <id-or-prefix>
   project-mailbox respond --project P [--member M] --folder DIR [--runner opencode]
+  project-mailbox install-responder --project P --folder DIR --url URL [--runner opencode]
+  project-mailbox status [project] [--json]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
 
@@ -45,7 +50,7 @@ Options:
   --project P            Project for respond
   --member M             Optional member name check for respond
   --folder DIR           Project folder the responder may read
-  --runner NAME          Responder runner. opencode, claude, or command. Default: opencode
+  --runner NAME          Responder runner. opencode, claude, codex, antigravity, or command. Default: opencode
   --command JSON         JSON array for a custom runner. The prompt is appended
   --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
   --url URL              Mailbox MCP endpoint. Default: MAILBOX_URL or http://127.0.0.1:8787/mcp
@@ -53,7 +58,11 @@ Options:
   --timeout N            Seconds allowed for one answer. Default: 180
   --max-answers N        Stop after N answers
   --max-attempts N       Tries per unanswered message in one run. Default: 3
+  --max-tokens-per-thread N  Token budget for one thread. Default: 20000
+  --max-tokens-per-day N     Token budget per person per day. Default: 200000
   --once                 Poll once and exit
+  --unit-name NAME       systemd unit name for install-responder
+  --force                Overwrite an existing systemd unit or env file
   --host HOST            Bind address for serve. Default: MAILBOX_HOST or 127.0.0.1
   --port PORT            Bind port for serve. Default: MAILBOX_PORT or 8787
   --allowed-host HOST    Accepted Host header for a non loopback bind. Repeatable
@@ -62,6 +71,7 @@ Options:
   --rate-limit N         Tool calls per token per minute. Default: MAILBOX_RATE_LIMIT or 120
   --limit N              Number of threads for log. Default: 20
   --full                 Show full message bodies in log
+  --json                 Print status as JSON
   --help                 Show this help
 
 Examples:
@@ -71,6 +81,8 @@ Examples:
   project-mailbox member add alpha.io alice --display Alice
   project-mailbox token issue alice
   project-mailbox respond --project alpha.io --folder ~/code/alpha.io
+  project-mailbox install-responder --project alpha.io --folder ~/code/alpha.io --url https://mailbox.example.com/mcp
+  project-mailbox status alpha.io
   project-mailbox serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
 `;
 
@@ -128,6 +140,37 @@ function printTokens(tokens) {
   }
 }
 
+function printStatus(result) {
+  if (result.projects) {
+    console.log(`people\t${result.people}`);
+    for (const project of result.projects) {
+      console.log(
+        `${project.slug}\t${project.name}\t${project.members} members\t${project.open_threads} open\t${project.waiting_threads} waiting`
+      );
+    }
+    return;
+  }
+
+  console.log(`project ${result.project} (${result.name})`);
+  console.log('members');
+  for (const member of result.members) {
+    console.log(`  ${member.name}\t${member.display_name}\t${member.person_name}`);
+  }
+  console.log('threads');
+  if (result.threads.length === 0) {
+    console.log('  none');
+    return;
+  }
+  for (const thread of result.threads) {
+    console.log(`  #${thread.id} [${thread.status}] ${thread.subject}`);
+    console.log(
+      `      ${thread.created_by} -> ${thread.recipient ?? 'unknown'}  next ${
+        thread.next_member ?? 'unknown'
+      }${thread.waiting_for ? `  waiting for ${thread.waiting_for}` : ''}`
+    );
+  }
+}
+
 function printLog(threads) {
   if (threads.length === 0) {
     console.log('no threads');
@@ -167,6 +210,8 @@ async function main() {
       timeout: { type: 'string' },
       'max-answers': { type: 'string' },
       'max-attempts': { type: 'string' },
+      'max-tokens-per-thread': { type: 'string' },
+      'max-tokens-per-day': { type: 'string' },
       once: { type: 'boolean' },
       host: { type: 'string' },
       port: { type: 'string' },
@@ -176,6 +221,8 @@ async function main() {
       'rate-limit': { type: 'string' },
       limit: { type: 'string' },
       full: { type: 'boolean' },
+      json: { type: 'boolean' },
+      'unit-name': { type: 'string' },
       help: { type: 'boolean' },
     },
   });
@@ -223,6 +270,43 @@ async function main() {
     return;
   }
 
+  if (command === 'install-responder') {
+    if (!values.project || !values.folder || !values.url) {
+      throw new Error('install-responder needs --project, --folder and --url');
+    }
+
+    const check = openDatabase(dbPath);
+    try {
+      if (!getProjectBySlug(check, values.project)) {
+        throw new Error(`no project ${values.project}`);
+      }
+    } finally {
+      check.close();
+    }
+
+    const result = installResponder({
+      project: values.project,
+      folder: values.folder,
+      url: values.url,
+      member: values.member,
+      model: values.model,
+      runner: values.runner ?? 'opencode',
+      name: values['unit-name'],
+      force: values.force ?? false,
+    });
+
+    console.log(`wrote ${result.unitPath}`);
+    console.log(`wrote ${result.envPath}`);
+    if (!result.tokenInstalled) {
+      console.log('Put the person token in the env file before starting.');
+    }
+    console.log('Next:');
+    console.log('  systemctl --user daemon-reload');
+    console.log(`  systemctl --user enable --now ${result.unitName}`);
+    console.log(`  journalctl --user -u ${result.unitName} -f`);
+    return;
+  }
+
   if (command === 'respond') {
     const token =
       process.env.MAILBOX_TOKEN ??
@@ -255,6 +339,8 @@ async function main() {
         ? numberOption(values['max-answers'], 1)
         : Infinity,
       maxAttempts: numberOption(values['max-attempts'], 3),
+      maxTokensPerThread: numberOption(values['max-tokens-per-thread'], 20_000),
+      maxTokensPerDay: numberOption(values['max-tokens-per-day'], 200_000),
     });
     return;
   }
@@ -320,6 +406,13 @@ async function main() {
     if (command === 'token' && positionals[1] === 'revoke') {
       const count = revokeToken(db, positionals[2]);
       console.log(`revoked ${count} token`);
+      return;
+    }
+
+    if (command === 'status') {
+      const result = status(db, positionals[1]);
+      if (values.json) console.log(JSON.stringify(result, null, 2));
+      else printStatus(result);
       return;
     }
 

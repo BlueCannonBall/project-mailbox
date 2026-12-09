@@ -8,6 +8,7 @@ import {
   inbox,
   readThread,
   reply,
+  usage,
   waitForReply,
   whoami,
 } from './store.js';
@@ -138,12 +139,28 @@ export function registerTools(server, { db, auth, config, limiter }) {
       inputSchema: z.object({
         thread_id: z.number().int().positive().describe('Thread id from ask or inbox'),
         text: z.string().min(1).max(20_000).describe('Reply body'),
+        input_tokens: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Optional input token count for usage accounting'),
+        output_tokens: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Optional output token count for usage accounting'),
+        model: z.string().optional().describe('Optional model name for usage accounting'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    tool('reply', async ({ thread_id, text }) => {
+    tool('reply', async ({ thread_id, text, input_tokens, output_tokens, model }) => {
       const result = reply(db, auth, thread_id, text, {
         maxMessages: config.maxMessagesPerThread,
+        inputTokens: input_tokens,
+        outputTokens: output_tokens,
+        model,
       });
       return ok(renderPlain(result), result);
     })
@@ -180,6 +197,32 @@ export function registerTools(server, { db, auth, config, limiter }) {
         limit,
       });
       return ok(renderWithNotice(result), result);
+    })
+  );
+
+  server.registerTool(
+    'usage',
+    {
+      title: 'Show token usage',
+      description:
+        'Return token usage for one thread, the last 24 hours and the total. Only usage reported to the mailbox is counted. Use it before answering when a token budget is active.',
+      inputSchema: z.object({
+        project: z
+          .string()
+          .optional()
+          .describe('Project slug. Optional when this token belongs to exactly one project'),
+        thread_id: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Optional thread id to include thread totals'),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    tool('usage', async ({ project, thread_id }) => {
+      const result = usage(db, auth, { project, threadId: thread_id });
+      return ok(renderPlain(result), result);
     })
   );
 
