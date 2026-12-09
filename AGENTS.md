@@ -46,6 +46,8 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 14. The bwrap sandbox mounts the project read only at `/project`, the runtime read only, and the runner config under `/sandbox-home`. It must not mount the rest of the user home.
 15. The bwrap sandbox keeps network access for the model API. It is a filesystem and process boundary, not a network boundary. Codex and Antigravity can still read their own mounted auth folders.
 16. Only the sandbox provides file isolation. Without it, every runner can read outside the project. Do not claim otherwise in docs or logs.
+17. OpenCode must run with `--standalone` when sandboxed. Without it, OpenCode connects to the shared background service outside bwrap and the tools escape the sandbox.
+18. Antigravity currently fails authentication inside bwrap because its auth is not in `~/.gemini`. Do not claim the bwrap path works for Antigravity until that is fixed.
 
 ## Testing
 
