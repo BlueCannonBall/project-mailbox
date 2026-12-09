@@ -18,6 +18,8 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 6. **Runner behavior is consistent.** `--sandbox none` runs the runner normally, with its own tools and the project folder as its working directory. `--sandbox bwrap` runs the same runner inside a Linux mount namespace that mounts only the project, the runtime, and the runner config. The rest of your home is not mounted. The sandbox does not change the runner's tools. It changes what the process can see.
 
+Without the sandbox, write protection depends on the runner. Codex runs with its own read-only flag. OpenCode and Antigravity can write. With `--sandbox bwrap`, the project mount is read only for all of them.
+
 7. **Codex and Antigravity support.** Both runners work and were tested end to end. They behave like the others. Without `--sandbox bwrap`, they have their normal file access. With it, the project is the only file tree mounted.
 
 ## What it does not guarantee
