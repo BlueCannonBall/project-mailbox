@@ -64,10 +64,10 @@ function runCli(args, env) {
 test('the responder answers a peer question and posts the answer', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const briefcase = join(dir, 'briefcase');
+  const folder = join(dir, 'shared-folder');
   const tokens = seed(dbPath);
-  mkdirSync(briefcase, { recursive: true });
-  writeFileSync(join(briefcase, 'README.md'), 'The webhook retries three times with backoff.\n');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'The webhook retries three times with backoff.\n');
 
   const instance = await startServer({
     dbPath,
@@ -94,12 +94,12 @@ test('the responder answers a peer question and posts the answer', async () => {
       token: tokens.bob,
       project: 'alpha.io',
       member: 'bob',
-      briefcase,
+      folder,
       runner: 'command',
       command: [
         process.execPath,
         '-e',
-        "process.stdout.write('The briefcase says three times with backoff.')",
+        "process.stdout.write('The shared folder says three times with backoff.')",
       ],
       once: true,
       logger: quietLogger(),
@@ -126,10 +126,10 @@ test('the responder answers a peer question and posts the answer', async () => {
 test('the responder refuses a token that does not match the requested identity', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const briefcase = join(dir, 'briefcase');
+  const folder = join(dir, 'shared-folder');
   const tokens = seed(dbPath);
-  mkdirSync(briefcase, { recursive: true });
-  writeFileSync(join(briefcase, 'README.md'), 'notes\n');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'notes\n');
 
   const instance = await startServer({
     dbPath,
@@ -146,7 +146,7 @@ test('the responder refuses a token that does not match the requested identity',
         token: tokens.alice,
         project: 'alpha.io',
         member: 'bob',
-        briefcase,
+        folder,
         runner: 'command',
         command: [process.execPath, '-e', "process.stdout.write('no')"],
         once: true,
@@ -163,10 +163,10 @@ test('the responder refuses a token that does not match the requested identity',
 test('a failed runner does not post a reply', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const briefcase = join(dir, 'briefcase');
+  const folder = join(dir, 'shared-folder');
   const tokens = seed(dbPath);
-  mkdirSync(briefcase, { recursive: true });
-  writeFileSync(join(briefcase, 'README.md'), 'notes\n');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'notes\n');
 
   const instance = await startServer({
     dbPath,
@@ -189,7 +189,7 @@ test('a failed runner does not post a reply', async () => {
       token: tokens.bob,
       project: 'alpha.io',
       member: 'bob',
-      briefcase,
+      folder,
       runner: 'command',
       command: [process.execPath, '-e', 'process.exit(1)'],
       once: true,
@@ -214,10 +214,10 @@ test('a failed runner does not post a reply', async () => {
 test('the respond CLI wires the token, identity, URL and custom runner', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const briefcase = join(dir, 'briefcase');
+  const folder = join(dir, 'shared-folder');
   const tokens = seed(dbPath);
-  mkdirSync(briefcase, { recursive: true });
-  writeFileSync(join(briefcase, 'README.md'), 'notes\n');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'notes\n');
 
   const instance = await startServer({
     dbPath,
@@ -244,8 +244,8 @@ test('the respond CLI wires the token, identity, URL and custom runner', async (
         'alpha.io',
         '--member',
         'bob',
-        '--briefcase',
-        briefcase,
+        '--folder',
+        folder,
         '--url',
         `${instance.url}/mcp`,
         '--runner',

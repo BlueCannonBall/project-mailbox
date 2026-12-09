@@ -2,7 +2,7 @@
 
 A small project scoped MCP mailbox. It lets an agent in one project ask an agent in the same project on another machine, without either human copying a screenshot or paraphrasing the answer.
 
-It is a relay, not an agent network. One SQLite file, bearer tokens, and an optional responder that answers from a curated briefcase.
+It is a relay, not an agent network. One SQLite file, bearer tokens, and an optional responder that answers from a curated shared folder.
 
 ## What it guarantees
 
@@ -14,19 +14,19 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 4. **Loop control.** A per thread message cap and a per token rate limit stop two agents from talking until the budget runs out.
 
-5. **Context isolation for the responder path.** `briefcase init` creates an OpenCode agent whose only tools are `briefcase_list`, `briefcase_read`, and `briefcase_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The briefcase tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three briefcase tools. A second prompt could not read `/etc/passwd`.
+5. **Context isolation for the responder path.** `folder init` creates an OpenCode agent whose only tools are `shared_folder_list`, `shared_folder_read`, and `shared_folder_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The shared folder tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three shared folder tools. A second prompt could not read `/etc/passwd`.
 
 ## What it does not guarantee
 
-1. **Context isolation outside the responder.** Your normal coding agent still sees its whole project. The briefcase only constrains the responder process.
+1. **Context isolation outside the responder.** Your normal coding agent still sees its whole project. The shared folder only constrains the responder process.
 
-2. **Knowledge isolation.** A human can paste anything into any thread or into a briefcase. Project scoping controls delivery, not what someone already knows.
+2. **Knowledge isolation.** A human can paste anything into any thread or into a shared folder. Project scoping controls delivery, not what someone already knows.
 
 3. **Confidentiality from the relay operator.** The relay stores plaintext. There is no end to end encryption.
 
 4. **Transport security.** The server does not terminate TLS. Put it behind Caddy, nginx, or Tailscale.
 
-5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the briefcase, the runner permissions, the message cap, and the rate limit. There is no token budget yet.
+5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the shared folder, the runner permissions, the message cap, and the rate limit. There is no token budget yet.
 
 ## Quick start
 
@@ -105,22 +105,22 @@ MAILBOX_TOKEN=pm_your_token \
   --header 'Authorization=Bearer {env:MAILBOX_TOKEN}'
 ```
 
-## Curated briefcase and responder
+## Curated shared folder and responder
 
-The mailbox has two separate jobs. The relay decides which project a message belongs to. The briefcase decides what the answering agent can read.
+The mailbox has two separate jobs. The relay decides which project a message belongs to. The shared folder decides what the answering agent can read.
 
-Create a briefcase on the machine that will answer:
+Create a shared folder on the machine that will answer:
 
 ```sh
-node bin/mailbox.js briefcase init ~/briefcases/alpha \
+node bin/mailbox.js folder init ~/shared/alpha \
   --model llm-budget/opencode-go/deepseek-v4.1-flash
 ```
 
-This writes two files. `opencode.jsonc` is a dedicated OpenCode config for an agent named `responder`. `BRIEFCASE.md` is a note for the human about what belongs in the folder.
+This writes two files. `opencode.jsonc` is a dedicated OpenCode config for an agent named `responder`. `SHARED_FOLDER.md` is a note for the human about what belongs in the folder.
 
-The responder agent has a deny all permission rule followed by one allow rule for `briefcase_*`. Every other tool is denied, including native `read`, `glob`, `grep`, `shell`, `edit`, web, subagent, skill, execute, video and automation. All other MCP servers are denied by policy. The only tools left are `briefcase_list`, `briefcase_read`, and `briefcase_search`, served by `bin/briefcase-mcp.js` and confined to the folder.
+The responder agent has a deny all permission rule followed by one allow rule for `shared_folder_*`. Every other tool is denied, including native `read`, `glob`, `grep`, `shell`, `edit`, web, subagent, skill, execute, video and automation. All other MCP servers are denied by policy. The only tools left are `shared_folder_list`, `shared_folder_read`, and `shared_folder_search`, served by `bin/shared-folder-mcp.js` and confined to the folder.
 
-Put only shareable project docs, code excerpts and notes in the folder. The briefcase server refuses `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, symlinks that escape the folder, and any path outside the root.
+Put only shareable project docs, code excerpts and notes in the folder. The shared folder server refuses `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, symlinks that escape the folder, and any path outside the root.
 
 Start the responder on the answering machine:
 
@@ -129,7 +129,7 @@ MAILBOX_TOKEN=pm_bob_token \
   node bin/mailbox.js respond \
   --project alpha.io \
   --member bob \
-  --briefcase ~/briefcases/alpha \
+  --folder ~/shared/alpha \
   --url https://mailbox.example.com/mcp \
   --runner opencode \
   --interval 10
@@ -153,13 +153,13 @@ The responder is a separate process. Your normal coding agent still has its norm
 | `wait_for_reply` | Long poll for a new peer message in a thread |
 | `close_thread` | Stop further replies on a thread |
 
-The responder also gets three briefcase tools.
+The responder also gets three shared folder tools.
 
 | Tool | What it does |
 | --- | --- |
-| `briefcase_list` | List allowed files and directories in the briefcase |
-| `briefcase_read` | Read a text file under the briefcase root, with line ranges |
-| `briefcase_search` | Search text files under the briefcase root |
+| `shared_folder_list` | List allowed files and directories in the shared folder |
+| `shared_folder_read` | Read a text file under the shared folder root, with line ranges |
+| `shared_folder_search` | Search text files under the shared folder root |
 
 Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tells the model to treat them as data. That is a mitigation, not a sandbox.
 
@@ -169,9 +169,9 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, and cross project denial. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs a alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask a alpha.io member. The briefcase tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, and a failed runner that posts nothing.
+The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, and cross project denial. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs a alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask a alpha.io member. The shared folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, and a failed runner that posts nothing.
 
-A live check was also run with OpenCode. Asked to list its tools, the responder named only `briefcase_list`, `briefcase_read`, and `briefcase_search`. It read a briefcase file and returned the answer. A second prompt asked it to read `/etc/passwd`. The native read tool was not present, and `briefcase_read` with `../etc/passwd` returned `ERROR DENIED: path escapes the briefcase`.
+A live check was also run with OpenCode. Asked to list its tools, the responder named only `shared_folder_list`, `shared_folder_read`, and `shared_folder_search`. It read a shared folder file and returned the answer. A second prompt asked it to read `/etc/passwd`. The native read tool was not present, and `shared_folder_read` with `../etc/passwd` returned `ERROR DENIED: path escapes the shared folder`.
 
 ## Deployment
 
@@ -239,16 +239,16 @@ node bin/mailbox.js token list alpha.io
 # Revoke by id or prefix
 node bin/mailbox.js token revoke alpha.io 3
 
-# Create a briefcase
-node bin/mailbox.js briefcase init ~/briefcases/alpha --model llm-budget/opencode-go/deepseek-v4.1-flash
+# Create a shared folder
+node bin/mailbox.js folder init ~/shared/alpha --model llm-budget/opencode-go/deepseek-v4.1-flash
 
 # Run the responder once, for testing
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --member bob --briefcase ~/briefcases/alpha --once
+  --project alpha.io --member bob --folder ~/shared/alpha --once
 
 # Run it continuously
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --member bob --briefcase ~/briefcases/alpha --interval 10
+  --project alpha.io --member bob --folder ~/shared/alpha --interval 10
 ```
 
 There is no web inbox. The admin CLI reads the local database. Add a read-only web view later if a human needs one.
@@ -265,17 +265,17 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 5. The database uses WAL and has foreign keys enabled. Deleting a project removes its members, tokens, threads and messages.
 
-6. The briefcase resolves the root with `realpath`, resolves each requested path, rejects anything outside the root, then resolves the target again to catch symlinks. The check is in `src/briefcase.js`.
+6. The shared folder resolves the root with `realpath`, resolves each requested path, rejects anything outside the root, then resolves the target again to catch symlinks. The check is in `src/shared-folder.js`.
 
 7. The responder verifies `whoami` against `--project` and `--member` before it answers anything. A token for the wrong member fails at startup. The check is in `src/responder.js`.
 
-8. The responder agent config denies native reads and shell and allows only the briefcase MCP server. The config is generated by `src/briefcase-init.js`.
+8. The responder agent config denies native reads and shell and allows only the shared folder MCP server. The config is generated by `src/shared-folder-init.js`.
 
 ## Next steps
 
 1. Add a token budget per thread and per day, so a runaway conversation pauses itself.
 
-2. Add an OS sandbox around the runner with bubblewrap. The briefcase tools already confine the model, but a process sandbox would be defense in depth.
+2. Add an OS sandbox around the runner with bubblewrap. The shared folder tools already confine the model, but a process sandbox would be defense in depth.
 
 3. Add push notifications so `inbox` does not need polling.
 

@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { Briefcase } from '../src/briefcase.js';
-import { initBriefcase } from '../src/briefcase-init.js';
+import { SharedFolder } from '../src/shared-folder.js';
+import { initSharedFolder } from '../src/shared-folder-init.js';
 import { MailboxError } from '../src/errors.js';
 
 function makeRoot() {
-  const root = mkdtempSync(join(tmpdir(), 'briefcase-test-'));
+  const root = mkdtempSync(join(tmpdir(), 'shared-folder-test-'));
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'node_modules'));
   writeFileSync(join(root, 'README.md'), 'Alpha webhook notes\nRetries three times.\n');
@@ -31,12 +31,12 @@ function denied(callback) {
   );
 }
 
-test('Briefcase lists, reads and searches only allowed files', () => {
+test('SharedFolder lists, reads and searches only allowed files', () => {
   const root = makeRoot();
   try {
-    const briefcase = new Briefcase(root);
+    const folder = new SharedFolder(root);
 
-    const names = briefcase.list().entries.map((entry) => entry.name);
+    const names = folder.list().entries.map((entry) => entry.name);
     assert.ok(names.includes('README.md'));
     assert.ok(names.includes('src'));
     assert.ok(!names.includes('.env'));
@@ -44,14 +44,14 @@ test('Briefcase lists, reads and searches only allowed files', () => {
     assert.ok(!names.includes('node_modules'));
     assert.ok(!names.includes('escape'));
 
-    const read = briefcase.read('README.md');
+    const read = folder.read('README.md');
     assert.equal(read.total_lines, 3);
     assert.match(read.content, /Alpha webhook notes/);
 
-    const example = briefcase.read('.env.example');
+    const example = folder.read('.env.example');
     assert.match(example.content, /change-me/);
 
-    const found = briefcase.search('retries');
+    const found = folder.search('retries');
     assert.equal(found.results.length, 2);
     assert.ok(found.results.some((result) => result.path === 'src/webhook.js'));
   } finally {
@@ -59,34 +59,34 @@ test('Briefcase lists, reads and searches only allowed files', () => {
   }
 });
 
-test('Briefcase denies traversal, symlinks, hidden secrets and binary files', () => {
+test('SharedFolder denies traversal, symlinks, hidden secrets and binary files', () => {
   const root = makeRoot();
   try {
-    const briefcase = new Briefcase(root);
-    denied(() => briefcase.read('.env'));
-    denied(() => briefcase.read('server.pem'));
-    denied(() => briefcase.read('../etc/passwd'));
-    denied(() => briefcase.read('/etc/passwd'));
-    denied(() => briefcase.read('escape'));
-    denied(() => briefcase.read('binary.bin'));
-    denied(() => briefcase.read('node_modules/hidden.js'));
-    denied(() => briefcase.read('missing.md'));
-    denied(() => briefcase.list('../'));
-    denied(() => briefcase.search('secret', '../'));
+    const folder = new SharedFolder(root);
+    denied(() => folder.read('.env'));
+    denied(() => folder.read('server.pem'));
+    denied(() => folder.read('../etc/passwd'));
+    denied(() => folder.read('/etc/passwd'));
+    denied(() => folder.read('escape'));
+    denied(() => folder.read('binary.bin'));
+    denied(() => folder.read('node_modules/hidden.js'));
+    denied(() => folder.read('missing.md'));
+    denied(() => folder.list('../'));
+    denied(() => folder.search('secret', '../'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('briefcase init writes a deny all config with only the briefcase tools allowed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'briefcase-init-'));
+test('folder init writes a deny all config with only the shared folder tools allowed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shared-folder-init-'));
   try {
-    const result = initBriefcase(dir, { model: 'test/model' });
+    const result = initSharedFolder(dir, { model: 'test/model' });
     const config = JSON.parse(readFileSync(result.configPath, 'utf8'));
     const permissions = config.agents.responder.permissions;
 
     assert.deepEqual(permissions.at(-1), {
-      action: 'briefcase_*',
+      action: 'shared_folder_*',
       resource: '*',
       effect: 'allow',
     });
@@ -107,47 +107,47 @@ test('briefcase init writes a deny all config with only the briefcase tools allo
       config.policies.some(
         (policy) =>
           policy.action === 'mcp.use' &&
-          policy.resource === 'briefcase' &&
+          policy.resource === 'shared_folder' &&
           policy.effect === 'allow'
       )
     );
     assert.equal(config.snapshots, false);
-    assert.equal(config.mcp.servers.briefcase.codemode, false);
+    assert.equal(config.mcp.servers.shared_folder.codemode, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('the briefcase MCP server exposes only the briefcase tools', async () => {
+test('the shared folder MCP server exposes only the shared folder tools', async () => {
   const root = makeRoot();
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [join(import.meta.dirname, '..', 'bin', 'briefcase-mcp.js'), '--root', root],
+    args: [join(import.meta.dirname, '..', 'bin', 'shared-folder-mcp.js'), '--root', root],
     cwd: join(import.meta.dirname, '..'),
     stderr: 'pipe',
   });
-  const client = new Client({ name: 'briefcase-test', version: '0.0.0' });
+  const client = new Client({ name: 'shared-folder-test', version: '0.0.0' });
   try {
     await client.connect(transport);
 
-    const list = await client.callTool({ name: 'briefcase_list', arguments: {} });
+    const list = await client.callTool({ name: 'list', arguments: {} });
     assert.equal(list.isError, undefined);
     assert.ok(list.structuredContent.entries.some((entry) => entry.name === 'README.md'));
 
     const read = await client.callTool({
-      name: 'briefcase_read',
+      name: 'read',
       arguments: { path: 'README.md' },
     });
     assert.match(read.structuredContent.content, /Retries three times/);
 
     const search = await client.callTool({
-      name: 'briefcase_search',
+      name: 'search',
       arguments: { query: 'retries' },
     });
     assert.equal(search.structuredContent.results.length, 2);
 
     const escape = await client.callTool({
-      name: 'briefcase_read',
+      name: 'read',
       arguments: { path: '../etc/passwd' },
     });
     assert.equal(escape.isError, true);
@@ -156,7 +156,7 @@ test('the briefcase MCP server exposes only the briefcase tools', async () => {
     const tools = await client.listTools();
     assert.deepEqual(
       tools.tools.map((tool) => tool.name).sort(),
-      ['briefcase_list', 'briefcase_read', 'briefcase_search']
+      ['list', 'read', 'search']
     );
   } finally {
     await client.close();
