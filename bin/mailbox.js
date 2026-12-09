@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { openDatabase } from '../src/db.js';
+import { initBriefcase } from '../src/briefcase-init.js';
+import { runResponder } from '../src/responder.js';
 import { startServer } from '../src/server.js';
 import {
   addMember,
@@ -27,6 +30,8 @@ Usage:
   project-mailbox token issue <project> <member>
   project-mailbox token list <project>
   project-mailbox token revoke <project> <id-or-prefix>
+  project-mailbox briefcase init <dir> [--model PROVIDER/MODEL] [--force]
+  project-mailbox respond --project P --member M --briefcase DIR [--runner opencode]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
 
@@ -34,6 +39,19 @@ Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --name NAME            Project display name
   --display NAME         Member display name
+  --model PROVIDER/MODEL Model for the briefcase responder. Optional
+  --force                Overwrite an existing briefcase config
+  --project P            Project for respond
+  --member M             Member for respond
+  --briefcase DIR        Curated folder the responder may read
+  --runner NAME          Responder runner. opencode, claude, or command. Default: opencode
+  --command JSON         JSON array for a custom runner. The prompt is appended
+  --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
+  --url URL              Mailbox MCP endpoint. Default: MAILBOX_URL or http://127.0.0.1:8787/mcp
+  --interval N           Seconds between inbox polls. Default: 10
+  --timeout N            Seconds allowed for one answer. Default: 180
+  --max-answers N        Stop after N answers
+  --once                 Poll once and exit
   --host HOST            Bind address for serve. Default: MAILBOX_HOST or 127.0.0.1
   --port PORT            Bind port for serve. Default: MAILBOX_PORT or 8787
   --allowed-host HOST    Accepted Host header for a non loopback bind. Repeatable
@@ -49,6 +67,8 @@ Examples:
   project-mailbox project add alpha.io --name Alpha
   project-mailbox member add alpha.io alice --display Alice
   project-mailbox token issue alpha.io alice
+  project-mailbox briefcase init ~/briefcases/alpha --model anthropic/claude-sonnet-5-5
+  project-mailbox respond --project alpha.io --member bob --briefcase ~/briefcases/alpha
   project-mailbox serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
 `;
 
@@ -118,6 +138,19 @@ async function main() {
       db: { type: 'string' },
       name: { type: 'string' },
       display: { type: 'string' },
+      model: { type: 'string' },
+      force: { type: 'boolean' },
+      project: { type: 'string' },
+      member: { type: 'string' },
+      briefcase: { type: 'string' },
+      runner: { type: 'string' },
+      command: { type: 'string' },
+      'token-file': { type: 'string' },
+      url: { type: 'string' },
+      interval: { type: 'string' },
+      timeout: { type: 'string' },
+      'max-answers': { type: 'string' },
+      once: { type: 'boolean' },
       host: { type: 'string' },
       port: { type: 'string' },
       'allowed-host': { type: 'string', multiple: true },
@@ -173,6 +206,41 @@ async function main() {
     return;
   }
 
+  if (command === 'respond') {
+    const token =
+      process.env.MAILBOX_TOKEN ??
+      (values['token-file']
+        ? readFileSync(resolve(values['token-file']), 'utf8').trim()
+        : undefined);
+
+    let customCommand;
+    if (values.command) {
+      try {
+        customCommand = JSON.parse(values.command);
+      } catch {
+        throw new Error('--command must be a valid JSON array');
+      }
+    }
+
+    await runResponder({
+      url: values.url ?? process.env.MAILBOX_URL ?? 'http://127.0.0.1:8787/mcp',
+      token,
+      project: values.project,
+      member: values.member,
+      briefcase: values.briefcase,
+      runner: values.runner ?? 'opencode',
+      model: values.model,
+      command: customCommand,
+      intervalMs: numberOption(values.interval, 10) * 1000,
+      timeoutMs: numberOption(values.timeout, 180) * 1000,
+      once: values.once ?? false,
+      maxAnswers: values['max-answers']
+        ? numberOption(values['max-answers'], 1)
+        : Infinity,
+    });
+    return;
+  }
+
   const db = openDatabase(dbPath);
   try {
     if (command === 'project' && positionals[1] === 'add') {
@@ -219,6 +287,17 @@ async function main() {
     if (command === 'token' && positionals[1] === 'revoke') {
       const count = revokeToken(db, positionals[2], positionals[3]);
       console.log(`revoked ${count} token`);
+      return;
+    }
+
+    if (command === 'briefcase' && positionals[1] === 'init') {
+      const result = initBriefcase(positionals[2], {
+        model: values.model,
+        force: values.force ?? false,
+      });
+      console.log(`initialized briefcase ${result.root}`);
+      console.log(`config ${result.configPath}`);
+      console.log(`notes ${result.readmePath}`);
       return;
     }
 
