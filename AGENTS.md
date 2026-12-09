@@ -10,8 +10,7 @@ node bin/mailbox.js init --db ./mailbox.db
 node bin/mailbox.js project add alpha.io --name Alpha
 node bin/mailbox.js member add alpha.io alice --display Alice
 node bin/mailbox.js token issue alpha.io alice
-node bin/mailbox.js folder init ~/shared/alpha
-MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --member bob --folder ~/shared/alpha
+MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --member bob --folder ~/code/alpha.io
 node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 ```
 
@@ -21,10 +20,10 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 - `src/store.js` owns every database query. All thread lookups take the project id from the authenticated token.
 - `src/mcp.js` registers the MCP tools on a fresh `McpServer` per request.
 - `src/server.js` verifies bearer tokens, checks Host and Origin, then hands the request to `createMcpHandler` and `toNodeHandler`.
-- `src/shared-folder.js` is the guarded, read only view of one folder.
-- `src/shared-folder-init.js` writes the responder `opencode.jsonc` and the shared folder notes.
+- `src/project-files.js` is the guarded, read only view of one folder.
+- `src/responder-config.js` builds the temporary responder `opencode.jsonc` and points its file server at `--folder`.
 - `src/responder.js` polls the mailbox, runs a confined agent, and posts the answer.
-- `bin/shared-folder-mcp.js` is the stdio MCP server for `shared_folder_list`, `shared_folder_read`, and `shared_folder_search`.
+- `bin/project-files-mcp.js` is the stdio MCP server for `project_files_list`, `project_files_read`, and `project_files_search`.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
 
 ## Invariants
@@ -35,17 +34,18 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 4. Tokens are stored as SHA-256 hashes. Only the first 12 characters are stored in clear for display.
 5. A non loopback bind requires at least one `--allowed-host`.
 6. The message cap and rate limit are loop guards, not authorization.
-7. The shared folder root is resolved with `realpath`, every requested path is checked against it, and the target is resolved again to catch symlinks. Never weaken this to a string prefix check.
-8. The shared folder server denies `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, symlinks and binary files.
+7. The project folder root is resolved with `realpath`, every requested path is checked against it, and the target is resolved again to catch symlinks. Never weaken this to a string prefix check.
+8. The project file server denies `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, symlinks and binary files.
 9. The responder must verify `whoami` against `--project` and `--member` before answering. A token for the wrong member is a hard error.
 10. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
-11. The generated `opencode.jsonc` must keep a final `*` deny followed by a `shared_folder_*` allow, and must keep `mcp.use *` denied with `shared_folder` allowed. The live tool list should contain only the three shared folder tools.
+11. The generated temporary `opencode.jsonc` must keep a final `*` deny followed by a `project_files_*` allow, and must keep `mcp.use *` denied with `project_files` allowed. The live tool list should contain only the three project file tools.
+12. The responder runs the child OpenCode with its working directory set to the temporary config folder, not the project. The project file server is rooted at `--folder`. Do not change the working directory to the project or the child will load the project config and escape the tool restrictions.
 
 ## Testing
 
-`test/store.test.js` covers the data layer. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/shared-folder.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, and a failed runner that posts nothing. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/project-files.test.js` covers path escapes, symlinks, secret exclusions, binary files and the stdio MCP surface. `test/responder.test.js` covers identity verification, a successful answer, and a failed runner that posts nothing. Run all of them with `npm test`.
 
-A live OpenCode check is documented in the README. It read a shared folder file and then failed to read `/etc/passwd`. Do not treat the unit tests alone as proof of agent confinement.
+A live OpenCode check is documented in the README. It read a project folder file and then failed to read `/etc/passwd`. Do not treat the unit tests alone as proof of agent confinement.
 
 ## Known limits
 
@@ -53,6 +53,6 @@ A live OpenCode check is documented in the README. It read a shared folder file 
 - No web UI. Admin access is the local CLI.
 - No approval queue, by design. The responder answers automatically.
 - No token budget yet. The message cap and rate limit are the current loop guards.
-- No OS sandbox around the runner. The shared folder tools confine the model, not the process.
+- No OS sandbox around the runner. The project file tools confine the model, not the process.
 - The Claude runner is implemented but untested.
 - Plaintext at rest. The relay operator can read every message.

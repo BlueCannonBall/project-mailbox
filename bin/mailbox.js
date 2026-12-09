@@ -3,7 +3,6 @@ import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { openDatabase } from '../src/db.js';
-import { initSharedFolder } from '../src/shared-folder-init.js';
 import { runResponder } from '../src/responder.js';
 import { startServer } from '../src/server.js';
 import {
@@ -30,7 +29,6 @@ Usage:
   project-mailbox token issue <project> <member>
   project-mailbox token list <project>
   project-mailbox token revoke <project> <id-or-prefix>
-  project-mailbox folder init <dir> [--model PROVIDER/MODEL] [--force]
   project-mailbox respond --project P --member M --folder DIR [--runner opencode]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
@@ -39,11 +37,10 @@ Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --name NAME            Project display name
   --display NAME         Member display name
-  --model PROVIDER/MODEL Model for the shared folder responder. Optional
-  --force                Overwrite an existing shared folder config
+  --model PROVIDER/MODEL Model for the responder. Optional
   --project P            Project for respond
   --member M             Member for respond
-  --folder DIR        Curated folder the responder may read
+  --folder DIR           Project folder the responder may read
   --runner NAME          Responder runner. opencode, claude, or command. Default: opencode
   --command JSON         JSON array for a custom runner. The prompt is appended
   --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
@@ -67,8 +64,7 @@ Examples:
   project-mailbox project add alpha.io --name Alpha
   project-mailbox member add alpha.io alice --display Alice
   project-mailbox token issue alpha.io alice
-  project-mailbox folder init ~/shared/alpha --model anthropic/claude-sonnet-5-5
-  project-mailbox respond --project alpha.io --member bob --folder ~/shared/alpha
+  project-mailbox respond --project alpha.io --member bob --folder ~/code/alpha.io
   project-mailbox serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
 `;
 
@@ -139,7 +135,6 @@ async function main() {
       name: { type: 'string' },
       display: { type: 'string' },
       model: { type: 'string' },
-      force: { type: 'boolean' },
       project: { type: 'string' },
       member: { type: 'string' },
       folder: { type: 'string' },
@@ -287,17 +282,6 @@ async function main() {
     if (command === 'token' && positionals[1] === 'revoke') {
       const count = revokeToken(db, positionals[2], positionals[3]);
       console.log(`revoked ${count} token`);
-      return;
-    }
-
-    if (command === 'folder' && positionals[1] === 'init') {
-      const result = initSharedFolder(positionals[2], {
-        model: values.model,
-        force: values.force ?? false,
-      });
-      console.log(`initialized shared folder ${result.root}`);
-      console.log(`config ${result.configPath}`);
-      console.log(`notes ${result.readmePath}`);
       return;
     }
 

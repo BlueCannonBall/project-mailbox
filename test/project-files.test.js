@@ -1,16 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { SharedFolder } from '../src/shared-folder.js';
-import { initSharedFolder } from '../src/shared-folder-init.js';
+import { ProjectFiles } from '../src/project-files.js';
+import { prepareResponderConfig } from '../src/responder-config.js';
 import { MailboxError } from '../src/errors.js';
 
 function makeRoot() {
-  const root = mkdtempSync(join(tmpdir(), 'shared-folder-test-'));
+  const root = mkdtempSync(join(tmpdir(), 'project-files-test-'));
   mkdirSync(join(root, 'src'));
   mkdirSync(join(root, 'node_modules'));
   writeFileSync(join(root, 'README.md'), 'Alpha webhook notes\nRetries three times.\n');
@@ -31,10 +39,10 @@ function denied(callback) {
   );
 }
 
-test('SharedFolder lists, reads and searches only allowed files', () => {
+test('ProjectFiles lists, reads and searches only allowed files', () => {
   const root = makeRoot();
   try {
-    const folder = new SharedFolder(root);
+    const folder = new ProjectFiles(root);
 
     const names = folder.list().entries.map((entry) => entry.name);
     assert.ok(names.includes('README.md'));
@@ -59,10 +67,10 @@ test('SharedFolder lists, reads and searches only allowed files', () => {
   }
 });
 
-test('SharedFolder denies traversal, symlinks, hidden secrets and binary files', () => {
+test('ProjectFiles denies traversal, symlinks, hidden secrets and binary files', () => {
   const root = makeRoot();
   try {
-    const folder = new SharedFolder(root);
+    const folder = new ProjectFiles(root);
     denied(() => folder.read('.env'));
     denied(() => folder.read('server.pem'));
     denied(() => folder.read('../etc/passwd'));
@@ -78,15 +86,23 @@ test('SharedFolder denies traversal, symlinks, hidden secrets and binary files',
   }
 });
 
-test('folder init writes a deny all config with only the shared folder tools allowed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'shared-folder-init-'));
+test('prepareResponderConfig points at the project folder from a separate config folder', () => {
+  const project = mkdtempSync(join(tmpdir(), 'responder-project-'));
+  writeFileSync(join(project, 'README.md'), 'notes\n');
+  const prepared = prepareResponderConfig(project, { model: 'test/model' });
   try {
-    const result = initSharedFolder(dir, { model: 'test/model' });
-    const config = JSON.parse(readFileSync(result.configPath, 'utf8'));
+    const config = JSON.parse(readFileSync(prepared.configPath, 'utf8'));
     const permissions = config.agents.responder.permissions;
+    const command = config.mcp.servers.project_files.command;
+    const rootIndex = command.indexOf('--root');
+
+    assert.equal(prepared.root, realpathSync(project));
+    assert.notEqual(prepared.configDir, prepared.root);
+    assert.ok(prepared.configDir.startsWith(tmpdir()));
+    assert.equal(command[rootIndex + 1], prepared.root);
 
     assert.deepEqual(permissions.at(-1), {
-      action: 'shared_folder_*',
+      action: 'project_files_*',
       resource: '*',
       effect: 'allow',
     });
@@ -107,26 +123,27 @@ test('folder init writes a deny all config with only the shared folder tools all
       config.policies.some(
         (policy) =>
           policy.action === 'mcp.use' &&
-          policy.resource === 'shared_folder' &&
+          policy.resource === 'project_files' &&
           policy.effect === 'allow'
       )
     );
     assert.equal(config.snapshots, false);
-    assert.equal(config.mcp.servers.shared_folder.codemode, false);
+    assert.equal(config.mcp.servers.project_files.codemode, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    prepared.cleanup();
+    rmSync(project, { recursive: true, force: true });
   }
 });
 
-test('the shared folder MCP server exposes only the shared folder tools', async () => {
+test('the project folder MCP server exposes only the project file tools', async () => {
   const root = makeRoot();
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [join(import.meta.dirname, '..', 'bin', 'shared-folder-mcp.js'), '--root', root],
+    args: [join(import.meta.dirname, '..', 'bin', 'project-files-mcp.js'), '--root', root],
     cwd: join(import.meta.dirname, '..'),
     stderr: 'pipe',
   });
-  const client = new Client({ name: 'shared-folder-test', version: '0.0.0' });
+  const client = new Client({ name: 'project-files-test', version: '0.0.0' });
   try {
     await client.connect(transport);
 

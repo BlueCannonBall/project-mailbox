@@ -64,7 +64,7 @@ function runCli(args, env) {
 test('the responder answers a peer question and posts the answer', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const folder = join(dir, 'shared-folder');
+  const folder = join(dir, 'project-files');
   const tokens = seed(dbPath);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'README.md'), 'The webhook retries three times with backoff.\n');
@@ -99,7 +99,7 @@ test('the responder answers a peer question and posts the answer', async () => {
       command: [
         process.execPath,
         '-e',
-        "process.stdout.write('The shared folder says three times with backoff.')",
+        "process.stdout.write('The project folder says three times with backoff.')",
       ],
       once: true,
       logger: quietLogger(),
@@ -126,7 +126,7 @@ test('the responder answers a peer question and posts the answer', async () => {
 test('the responder refuses a token that does not match the requested identity', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const folder = join(dir, 'shared-folder');
+  const folder = join(dir, 'project-files');
   const tokens = seed(dbPath);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'README.md'), 'notes\n');
@@ -163,7 +163,7 @@ test('the responder refuses a token that does not match the requested identity',
 test('a failed runner does not post a reply', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const folder = join(dir, 'shared-folder');
+  const folder = join(dir, 'project-files');
   const tokens = seed(dbPath);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'README.md'), 'notes\n');
@@ -214,7 +214,7 @@ test('a failed runner does not post a reply', async () => {
 test('the respond CLI wires the token, identity, URL and custom runner', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
   const dbPath = join(dir, 'mailbox.db');
-  const folder = join(dir, 'shared-folder');
+  const folder = join(dir, 'project-files');
   const tokens = seed(dbPath);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'README.md'), 'notes\n');

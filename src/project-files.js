@@ -25,15 +25,15 @@ function isOutside(root, candidate) {
   return rel !== '' && (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
 }
 
-export class SharedFolder {
+export class ProjectFiles {
   constructor(root, { maxFileBytes = 1_048_576, maxFiles = 5_000 } = {}) {
     if (typeof root !== 'string' || root.trim() === '') {
-      throw new MailboxError('shared folder root is required', 'INVALID');
+      throw new MailboxError('project folder root is required', 'INVALID');
     }
     this.root = realpathSync(resolve(root));
     const stat = statSync(this.root);
     if (!stat.isDirectory()) {
-      throw new MailboxError(`shared folder root is not a directory: ${root}`, 'INVALID');
+      throw new MailboxError(`project folder root is not a directory: ${root}`, 'INVALID');
     }
     this.maxFileBytes = maxFileBytes;
     this.maxFiles = maxFiles;
@@ -50,23 +50,23 @@ export class SharedFolder {
   resolvePath(requested = '.') {
     const candidate = resolve(this.root, requested);
     if (isOutside(this.root, candidate)) {
-      throw new MailboxError('path escapes the shared folder', 'DENIED');
+      throw new MailboxError('path escapes the project folder', 'DENIED');
     }
 
     let real;
     try {
       real = realpathSync(candidate);
     } catch {
-      throw new MailboxError(`no such path in the shared folder: ${requested}`, 'NOT_FOUND');
+      throw new MailboxError(`no such path in the project folder: ${requested}`, 'NOT_FOUND');
     }
 
     if (isOutside(this.root, real)) {
-      throw new MailboxError('path escapes the shared folder through a symlink', 'DENIED');
+      throw new MailboxError('path escapes the project folder through a symlink', 'DENIED');
     }
 
     const rel = relative(this.root, real);
     if (this.isDenied(rel)) {
-      throw new MailboxError(`path is excluded from the shared folder: ${rel}`, 'DENIED');
+      throw new MailboxError(`path is excluded from the project folder: ${rel}`, 'DENIED');
     }
 
     return { absolute: real, relative: rel || '.' };

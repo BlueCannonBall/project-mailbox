@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
-import { SharedFolder } from '../src/shared-folder.js';
+import { ProjectFiles } from '../src/project-files.js';
 import { MailboxError } from '../src/errors.js';
 
 function ok(payload) {
@@ -14,7 +14,7 @@ function ok(payload) {
 }
 
 function fail(error) {
-  const message = error instanceof MailboxError ? `${error.code}: ${error.message}` : 'INTERNAL: shared folder error';
+  const message = error instanceof MailboxError ? `${error.code}: ${error.message}` : 'INTERNAL: project folder error';
   return { content: [{ type: 'text', text: `ERROR ${message}` }], isError: true };
 }
 
@@ -39,23 +39,23 @@ const { values } = parseArgs({
 });
 
 if (!values.root) {
-  console.error('usage: shared-folder-mcp --root DIR [--max-file-bytes N]');
+  console.error('usage: project-files-mcp --root DIR [--max-file-bytes N]');
   process.exit(1);
 }
 
-const folder = new SharedFolder(values.root, {
+const folder = new ProjectFiles(values.root, {
   maxFileBytes: values['max-file-bytes'] ? Number(values['max-file-bytes']) : undefined,
 });
 
 serveStdio(() => {
-  const server = new McpServer({ name: 'shared_folder', version: '0.1.0' });
+  const server = new McpServer({ name: 'project_files', version: '0.1.0' });
 
   server.registerTool(
     'list',
     {
-      title: 'List shared folder entries',
+      title: 'List project folder entries',
       description:
-        'List files and directories inside the shared folder. Paths are relative to the folder root. Hidden secrets and symlinks are excluded.',
+        'List files and directories inside the project folder. Paths are relative to the folder root. Hidden secrets and symlinks are excluded.',
       inputSchema: z.object({
         path: z.string().default('.').describe('Directory path relative to the folder root'),
       }),
@@ -67,9 +67,9 @@ serveStdio(() => {
   server.registerTool(
     'read',
     {
-      title: 'Read a shared folder file',
+      title: 'Read a project folder file',
       description:
-        'Read a text file inside the shared folder. Only files under the folder root are reachable. Binary files and excluded secrets are rejected.',
+        'Read a text file inside the project folder. Only files under the folder root are reachable. Binary files and excluded secrets are rejected.',
       inputSchema: z.object({
         path: z.string().min(1).describe('File path relative to the folder root'),
         start_line: z.number().int().min(1).default(1).describe('First line to return'),
@@ -85,9 +85,9 @@ serveStdio(() => {
   server.registerTool(
     'search',
     {
-      title: 'Search the shared folder',
+      title: 'Search the project folder',
       description:
-        'Search text files inside the shared folder for a literal string, case insensitive. Returns path, line number and a short preview.',
+        'Search text files inside the project folder for a literal string, case insensitive. Returns path, line number and a short preview.',
       inputSchema: z.object({
         query: z.string().min(1).describe('Literal text to find'),
         path: z.string().default('.').describe('Directory or file to search, relative to the folder root'),
