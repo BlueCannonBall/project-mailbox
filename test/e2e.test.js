@@ -5,23 +5,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { openDatabase } from '../src/db.js';
-import { addMember, createProject, issueToken } from '../src/store.js';
+import { addMember, addPerson, createProject, issueToken } from '../src/store.js';
 import { startServer } from '../src/server.js';
 
 function seed(dbPath) {
   const db = openDatabase(dbPath);
   try {
+    addPerson(db, { name: 'alice', displayName: 'Alice' });
+    addPerson(db, { name: 'bob', displayName: 'Bob' });
+    addPerson(db, { name: 'carol', displayName: 'Carol' });
+
     createProject(db, { slug: 'alpha.io', name: 'Alpha' });
-    addMember(db, 'alpha.io', { name: 'alice', displayName: 'Alice' });
-    addMember(db, 'alpha.io', { name: 'bob', displayName: 'Bob' });
+    addMember(db, 'alpha.io', { personName: 'alice', displayName: 'Alice' });
+    addMember(db, 'alpha.io', { personName: 'bob', displayName: 'Bob' });
 
     createProject(db, { slug: 'polyweb', name: 'Polyweb' });
-    addMember(db, 'polyweb', { name: 'carol', displayName: 'Carol' });
+    addMember(db, 'polyweb', { personName: 'carol', displayName: 'Carol' });
 
     return {
-      alice: issueToken(db, 'alpha.io', 'alice').token,
-      bob: issueToken(db, 'alpha.io', 'bob').token,
-      carol: issueToken(db, 'polyweb', 'carol').token,
+      alice: issueToken(db, 'alice').token,
+      bob: issueToken(db, 'bob').token,
+      carol: issueToken(db, 'carol').token,
     };
   } finally {
     db.close();
@@ -65,9 +69,12 @@ test('two agents can ask and reply through the HTTP MCP endpoint, and another pr
     const carol = await connect(instance.url, tokens.carol);
     clients.push(alice, bob, carol);
 
-    const identity = structured(await alice.callTool({ name: 'whoami', arguments: {} }));
+    const identity = structured(
+      await alice.callTool({ name: 'whoami', arguments: { project: 'alpha.io' } })
+    );
     assert.equal(identity.project, 'alpha.io');
     assert.equal(identity.member, 'alice');
+    assert.equal(identity.person, 'alice');
     assert.deepEqual(
       identity.peers.map((peer) => peer.name),
       ['bob']
@@ -76,13 +83,15 @@ test('two agents can ask and reply through the HTTP MCP endpoint, and another pr
     const asked = structured(
       await alice.callTool({
         name: 'ask',
-        arguments: { question: 'Does the webhook retry?' },
+        arguments: { project: 'alpha.io', question: 'Does the webhook retry?' },
       })
     );
     assert.equal(asked.to, 'bob');
     assert.equal(asked.replied, false);
 
-    const bobInbox = structured(await bob.callTool({ name: 'inbox', arguments: {} }));
+    const bobInbox = structured(
+      await bob.callTool({ name: 'inbox', arguments: { project: 'alpha.io' } })
+    );
     assert.equal(bobInbox.threads.length, 1);
     assert.equal(bobInbox.threads[0].thread_id, asked.thread_id);
 
@@ -122,10 +131,14 @@ test('two agents can ask and reply through the HTTP MCP endpoint, and another pr
 
     const crossAsk = await carol.callTool({
       name: 'ask',
-      arguments: { question: 'Can I ask about Polyweb here?', to: 'alice' },
+      arguments: {
+        project: 'alpha.io',
+        question: 'Can I ask about Polyweb here?',
+        to: 'alice',
+      },
     });
     assert.equal(crossAsk.isError, true);
-    assert.match(crossAsk.content[0].text, /NOT_FOUND/);
+    assert.match(crossAsk.content[0].text, /DENIED/);
 
     const noToken = await fetch(`${instance.url}/mcp`, {
       method: 'POST',

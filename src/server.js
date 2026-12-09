@@ -81,12 +81,9 @@ export async function startServer({
         db,
         auth: {
           tokenId: extra.tokenId,
-          memberId: extra.memberId,
-          memberName: extra.memberName,
-          displayName: extra.displayName,
-          projectId: extra.projectId,
-          projectSlug: extra.projectSlug,
-          projectName: extra.projectName,
+          personId: extra.personId,
+          personName: extra.personName,
+          personDisplay: extra.personDisplay,
         },
         config,
         limiter,
@@ -119,7 +116,7 @@ export async function startServer({
     }
 
     if (path === '/health') {
-      sendJson(res, 200, { ok: true, service: 'project-mailbox', version: '0.1.0' });
+      sendJson(res, 200, { ok: true, service: 'project-mailbox', version: '0.2.0' });
       return;
     }
 
@@ -152,16 +149,13 @@ export async function startServer({
 
     req.auth = {
       token,
-      clientId: `${auth.projectSlug}/${auth.memberName}`,
-      scopes: [`project:${auth.projectSlug}`],
+      clientId: auth.personName,
+      scopes: [`person:${auth.personName}`],
       extra: {
         tokenId: auth.tokenId,
-        memberId: auth.memberId,
-        memberName: auth.memberName,
-        displayName: auth.displayName,
-        projectId: auth.projectId,
-        projectSlug: auth.projectSlug,
-        projectName: auth.projectName,
+        personId: auth.personId,
+        personName: auth.personName,
+        personDisplay: auth.personDisplay,
       },
     };
 

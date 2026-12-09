@@ -6,19 +6,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { openDatabase } from '../src/db.js';
-import { addMember, createProject, issueToken } from '../src/store.js';
+import { addMember, addPerson, createProject, issueToken } from '../src/store.js';
 import { startServer } from '../src/server.js';
 import { runResponder } from '../src/responder.js';
 
 function seed(dbPath) {
   const db = openDatabase(dbPath);
   try {
+    addPerson(db, { name: 'alice', displayName: 'Alice' });
+    addPerson(db, { name: 'bob', displayName: 'Bob' });
+
     createProject(db, { slug: 'alpha.io', name: 'Alpha' });
-    addMember(db, 'alpha.io', { name: 'alice', displayName: 'Alice' });
-    addMember(db, 'alpha.io', { name: 'bob', displayName: 'Bob' });
+    addMember(db, 'alpha.io', { personName: 'alice', displayName: 'Alice' });
+    addMember(db, 'alpha.io', { personName: 'bob', displayName: 'Bob' });
     return {
-      alice: issueToken(db, 'alpha.io', 'alice').token,
-      bob: issueToken(db, 'alpha.io', 'bob').token,
+      alice: issueToken(db, 'alice').token,
+      bob: issueToken(db, 'bob').token,
     };
   } finally {
     db.close();
@@ -85,7 +88,10 @@ test('the responder answers a peer question and posts the answer', async () => {
     const asked = (
       await alice.callTool({
         name: 'ask',
-        arguments: { question: 'How many times does the webhook retry?' },
+        arguments: {
+          project: 'alpha.io',
+          question: 'How many times does the webhook retry?',
+        },
       })
     ).structuredContent;
 
@@ -152,7 +158,7 @@ test('the responder refuses a token that does not match the requested identity',
         once: true,
         logger: quietLogger(),
       }),
-      /token belongs to alpha.io\/alice/
+      /token acts as alice in alpha.io, not bob/
     );
   } finally {
     await instance.close();
@@ -181,7 +187,10 @@ test('a failed runner does not post a reply', async () => {
     const alice = await connect(instance.url, tokens.alice);
     clients.push(alice);
     const asked = (
-      await alice.callTool({ name: 'ask', arguments: { question: 'Will this fail?' } })
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'Will this fail?' },
+      })
     ).structuredContent;
 
     await runResponder({
@@ -232,7 +241,10 @@ test('the respond CLI wires the token, identity, URL and custom runner', async (
     const alice = await connect(instance.url, tokens.alice);
     clients.push(alice);
     const asked = (
-      await alice.callTool({ name: 'ask', arguments: { question: 'Answer through the CLI' } })
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'Answer through the CLI' },
+      })
     ).structuredContent;
 
     const command = [process.execPath, '-e', "process.stdout.write('CLI runner answer')"];
@@ -242,8 +254,6 @@ test('the respond CLI wires the token, identity, URL and custom runner', async (
         'respond',
         '--project',
         'alpha.io',
-        '--member',
-        'bob',
         '--folder',
         folder,
         '--url',
@@ -266,6 +276,73 @@ test('the respond CLI wires the token, identity, URL and custom runner', async (
     assert.equal(thread.messages.length, 2);
     assert.equal(thread.messages[1].from, 'bob');
     assert.equal(thread.messages[1].body, 'CLI runner answer');
+  } finally {
+    for (const client of clients) await client.close();
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('two responders on the same thread do not answer each other in a loop', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'responder-test-'));
+  const dbPath = join(dir, 'mailbox.db');
+  const folder = join(dir, 'project-files');
+  const tokens = seed(dbPath);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'README.md'), 'notes\n');
+
+  const instance = await startServer({
+    dbPath,
+    host: '127.0.0.1',
+    port: 0,
+    allowedHosts: ['localhost'],
+    quiet: true,
+  });
+
+  const clients = [];
+  try {
+    const alice = await connect(instance.url, tokens.alice);
+    clients.push(alice);
+    const asked = (
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'One question' },
+      })
+    ).structuredContent;
+
+    await runResponder({
+      url: `${instance.url}/mcp`,
+      token: tokens.bob,
+      project: 'alpha.io',
+      member: 'bob',
+      folder,
+      runner: 'command',
+      command: [process.execPath, '-e', "process.stdout.write('Bob answer')"],
+      once: true,
+      logger: quietLogger(),
+    });
+
+    await runResponder({
+      url: `${instance.url}/mcp`,
+      token: tokens.alice,
+      project: 'alpha.io',
+      member: 'alice',
+      folder,
+      runner: 'command',
+      command: [process.execPath, '-e', "process.stdout.write('Alice should not answer')"],
+      once: true,
+      logger: quietLogger(),
+    });
+
+    const thread = (
+      await alice.callTool({
+        name: 'read_thread',
+        arguments: { thread_id: asked.thread_id },
+      })
+    ).structuredContent;
+    assert.equal(thread.messages.length, 2);
+    assert.equal(thread.messages[1].from, 'bob');
+    assert.equal(thread.messages[1].body, 'Bob answer');
   } finally {
     for (const client of clients) await client.close();
     await instance.close();

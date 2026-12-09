@@ -6,15 +6,17 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 ## What it guarantees
 
-1. **Routing scope.** A token is bound to one project and one member. The server ignores any project id in a request body. A `alpha.io` token cannot read, reply to, or ask into a Polyweb thread. The end to end test checks exactly this case.
+1. **Project access.** A token belongs to one person. The server checks that the person is a member of the project on every call. A person who is not a member of Polyweb cannot read or ask into Polyweb. One token can access every project the person belongs to.
 
-2. **Identity.** The bearer token determines the sender. A tool call cannot claim to be another member.
+2. **Thread privacy.** A thread is between two participants. Only those two can read or reply. Other members of the same project cannot.
 
-3. **Audit.** Every message is stored with sender and timestamp. `project-mailbox log` prints the transcript.
+3. **Identity.** The bearer token determines the person. A tool call cannot claim to be someone else.
 
-4. **Loop control.** A per thread message cap and a per token rate limit stop two agents from talking until the budget runs out.
+4. **Audit.** Every message is stored with sender and timestamp. `project-mailbox log` prints the transcript.
 
-5. **Context isolation for the responder path.** `respond --folder` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`.
+5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap and a per token rate limit are the second line of defense.
+
+6. **Context isolation for the responder path.** `respond --folder` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`.
 
 ## What it does not guarantee
 
@@ -35,23 +37,26 @@ cd ~/Documents/project-mailbox
 npm install
 
 node bin/mailbox.js init --db ~/mailbox/mailbox.db
+node bin/mailbox.js person add alice --display Alice
+node bin/mailbox.js person add bob --display Bob
 node bin/mailbox.js project add alpha.io --name Alpha
 node bin/mailbox.js member add alpha.io alice --display Alice
 node bin/mailbox.js member add alpha.io bob --display Bob
-node bin/mailbox.js token issue alpha.io alice
-node bin/mailbox.js token issue alpha.io bob
+node bin/mailbox.js token issue alice
+node bin/mailbox.js token issue bob
 
 node bin/mailbox.js serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
 ```
 
-Tokens are printed once. Store them in the agent environment, not in a repository.
+Tokens are printed once. Store them in the agent environment, not in a repository. One person has one token, and it works in every project that person belongs to.
 
-Create a second project the same way. The two projects share the database but not their credentials.
+Create a second project the same way. Membership controls access, not a separate key.
 
 ```sh
 node bin/mailbox.js project add polyweb --name Polyweb
+node bin/mailbox.js person add carol --display Carol
 node bin/mailbox.js member add polyweb carol --display Carol
-node bin/mailbox.js token issue polyweb carol
+node bin/mailbox.js token issue carol
 ```
 
 ## Connect an agent
@@ -88,6 +93,8 @@ The equivalent configuration:
 
 `oauth: false` is required because this server uses a static bearer token.
 
+One key works in every project the person belongs to. When the person belongs to more than one, the assistant passes `project` to `ask` and `inbox`. `whoami` lists every project and peer the key can reach.
+
 ### Claude Code
 
 ```sh
@@ -115,7 +122,6 @@ The responder reads your real project folder. You do not need a copy. Start it w
 MAILBOX_TOKEN=pm_bob_token \
   node bin/mailbox.js respond \
   --project alpha.io \
-  --member bob \
   --folder ~/code/alpha.io \
   --url https://mailbox.example.com/mcp \
   --runner opencode \
@@ -126,12 +132,14 @@ MAILBOX_TOKEN=pm_bob_token \
 The three inputs are separate.
 
 1. `--project alpha.io` selects the mailbox.
-2. `--member bob` and the key say who is answering.
+2. The key says which person is answering.
 3. `--folder ~/code/alpha.io` is the project folder the responder may read. It does not have to match the project name.
+
+`--member bob` is optional. If you pass it, the responder checks that the key acts as Bob in that project and refuses otherwise.
 
 The responder creates a temporary OpenCode config in `/tmp`. It does not edit your `opencode.jsonc` or any project file. The temporary config defines one agent, `responder`, whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`, all rooted at `--folder`. Every other tool is denied, including native read, shell, edits, web, subagents, skills, and every other MCP server.
 
-It verifies the token with `whoami` before answering anything. It polls the inbox, runs the restricted agent in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. `--once` processes one batch and exits.
+It verifies the token with `whoami` before answering anything. It polls the inbox, runs the restricted agent in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
 
 The agent reads the project folder through the three tools, not through its normal file tools. It can read any file in that folder except the blocked names. The blocks are `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, and symlinks. Do not point the responder at a folder that contains secrets in files without those names.
 
@@ -143,13 +151,13 @@ The responder is a separate process. Your normal coding agent still has its norm
 
 | Tool | What it does |
 | --- | --- |
-| `whoami` | Return the project, member and peer names this token can reach |
-| `ask` | Create a thread and send a question to a peer. Returns a `thread_id`. Optional `wait_seconds` |
-| `reply` | Append a reply to a thread in the same project |
-| `inbox` | List threads, unread only by default, with peer message previews |
-| `read_thread` | Read recent messages and move the read cursor |
-| `wait_for_reply` | Long poll for a new peer message in a thread |
-| `close_thread` | Stop further replies on a thread |
+| `whoami` | Return the person, project memberships and peer names this token can reach. Optional `project` |
+| `ask` | Create a two party thread and send a question. Needs `project` if the person belongs to more than one. Returns a `thread_id`. Optional `to` and `wait_seconds` |
+| `reply` | Append a reply to a thread you participate in |
+| `inbox` | List threads you participate in. Optional `project`, `unread_only` and `waiting_for_me` |
+| `read_thread` | Read recent messages in a thread you participate in |
+| `wait_for_reply` | Long poll for a new message from the other participant |
+| `close_thread` | Stop further replies on a thread you participate in |
 
 The responder also gets three project file tools.
 
@@ -167,7 +175,7 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, and cross project denial. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs a alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask a alpha.io member. The project folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, and a failed runner that posts nothing.
+There are 19 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, and cross project denial. The migration test builds a version 1 database and checks that it upgrades to the person token model. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs a alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask a alpha.io member. The project folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, and two responders that do not answer each other in a loop.
 
 A live check was also run with OpenCode. Asked to list its tools, the responder named only `project_files_list`, `project_files_read`, and `project_files_search`. It read a project folder file and returned the answer. A second prompt asked it to read `/etc/passwd`. The native read tool was not present, and `project_files_read` with `../etc/passwd` returned `ERROR DENIED: path escapes the project folder`.
 
@@ -214,7 +222,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now project-mailbox
 ```
 
-For the responder, copy `deploy/project-mailbox-responder.service`. Put the member token in `~/.config/project-mailbox/responder.env` and make it readable only by you:
+For the responder, copy `deploy/project-mailbox-responder.service`. Put the person token in `~/.config/project-mailbox/responder.env` and make it readable only by you:
 
 ```sh
 chmod 600 ~/.config/project-mailbox/responder.env
@@ -231,19 +239,24 @@ node bin/mailbox.js log alpha.io --limit 20
 # Show full message bodies
 node bin/mailbox.js log alpha.io --full
 
-# List tokens by prefix
-node bin/mailbox.js token list alpha.io
+# List people and their projects
+node bin/mailbox.js person list
+node bin/mailbox.js member list alpha.io
+
+# List tokens, or one person's tokens
+node bin/mailbox.js token list
+node bin/mailbox.js token list alice
 
 # Revoke by id or prefix
-node bin/mailbox.js token revoke alpha.io 3
+node bin/mailbox.js token revoke 3
 
 # Run the responder once, for testing
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --member bob --folder ~/code/alpha.io --once
+  --project alpha.io --folder ~/code/alpha.io --once
 
 # Run it continuously
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --member bob --folder ~/code/alpha.io --interval 10
+  --project alpha.io --folder ~/code/alpha.io --interval 10
 ```
 
 There is no web inbox. The admin CLI reads the local database. Add a read-only web view later if a human needs one.
@@ -252,19 +265,21 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 1. The HTTP endpoint is stateless. `createMcpHandler` builds a fresh MCP server per request from the authenticated identity.
 
-2. Tokens are random 32 byte values with a `pm_` prefix. The database stores a SHA-256 hash and the first 12 characters for display.
+2. Tokens are random 32 byte values with a `pm_` prefix. A token belongs to a person. The database stores a SHA-256 hash and the first 12 characters for display.
 
-3. `thread_id` lookups always include the project id from the token. There is no code path that looks up a thread by id alone.
+3. Every project call resolves the person to a membership and refuses if the person is not a member. Thread calls resolve the thread, then check that the person is one of the two participants.
 
 4. The message cap defaults to 40 per thread. The rate limit defaults to 120 tool calls per token per minute.
 
-5. The database uses WAL and has foreign keys enabled. Deleting a project removes its members, tokens, threads and messages.
+5. The database uses WAL and has foreign keys enabled. The current schema is version 2. A version 1 database migrates automatically on open. Old per project tokens become person tokens, so one person may end up with several. Revoke the extras with `token revoke`.
 
 6. The project folder resolves the root with `realpath`, resolves each requested path, rejects anything outside the root, then resolves the target again to catch symlinks. The check is in `src/project-files.js`.
 
-7. The responder verifies `whoami` against `--project` and `--member` before it answers anything. A token for the wrong member fails at startup. The check is in `src/responder.js`.
+7. The responder verifies `whoami` against `--project` before it answers anything. `--member` is an optional extra check. The check is in `src/responder.js`.
 
 8. The responder agent config denies native reads and shell and allows only the project folder MCP server. The temporary config is generated by `src/responder-config.js` in a temp folder, and the child OpenCode runs there, not in the project.
+
+9. A thread stores a designated answerer, a recipient, and a next member. The responder answers only when it is the designated answerer and the next member. Replying flips the next member to the other participant.
 
 ## Next steps
 
@@ -272,6 +287,8 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 2. Add an OS sandbox around the runner with bubblewrap. The project file tools already confine the model, but a process sandbox would be defense in depth.
 
-3. Add push notifications so `inbox` does not need polling.
+3. Add tested runners for `agy`, Codex, Hermes and Grok Build. The generic `--command` runner is the starting point for each.
 
-4. Add an A2A facade for agents that do not speak MCP.
+4. Add push notifications so `inbox` does not need polling.
+
+5. Add an A2A facade for agents that do not speak MCP.

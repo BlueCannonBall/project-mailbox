@@ -7,9 +7,11 @@ import { runResponder } from '../src/responder.js';
 import { startServer } from '../src/server.js';
 import {
   addMember,
+  addPerson,
   createProject,
   issueToken,
   listMembers,
+  listPeople,
   listProjects,
   listTokens,
   projectLog,
@@ -22,24 +24,26 @@ Project scoped MCP mailbox for agent to agent questions.
 
 Usage:
   project-mailbox init [--db PATH]
+  project-mailbox person add <name> [--display NAME]
+  project-mailbox person list
   project-mailbox project add <slug> [--name NAME]
   project-mailbox project list
-  project-mailbox member add <project> <member> [--display NAME]
+  project-mailbox member add <project> <person> [--display NAME]
   project-mailbox member list <project>
-  project-mailbox token issue <project> <member>
-  project-mailbox token list <project>
-  project-mailbox token revoke <project> <id-or-prefix>
-  project-mailbox respond --project P --member M --folder DIR [--runner opencode]
+  project-mailbox token issue <person>
+  project-mailbox token list [person]
+  project-mailbox token revoke <id-or-prefix>
+  project-mailbox respond --project P [--member M] --folder DIR [--runner opencode]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
 
 Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --name NAME            Project display name
-  --display NAME         Member display name
+  --display NAME         Person or member display name
   --model PROVIDER/MODEL Model for the responder. Optional
   --project P            Project for respond
-  --member M             Member for respond
+  --member M             Optional member name check for respond
   --folder DIR           Project folder the responder may read
   --runner NAME          Responder runner. opencode, claude, or command. Default: opencode
   --command JSON         JSON array for a custom runner. The prompt is appended
@@ -48,6 +52,7 @@ Options:
   --interval N           Seconds between inbox polls. Default: 10
   --timeout N            Seconds allowed for one answer. Default: 180
   --max-answers N        Stop after N answers
+  --max-attempts N       Tries per unanswered message in one run. Default: 3
   --once                 Poll once and exit
   --host HOST            Bind address for serve. Default: MAILBOX_HOST or 127.0.0.1
   --port PORT            Bind port for serve. Default: MAILBOX_PORT or 8787
@@ -61,10 +66,11 @@ Options:
 
 Examples:
   project-mailbox init --db ~/mailbox/mailbox.db
+  project-mailbox person add alice --display Alice
   project-mailbox project add alpha.io --name Alpha
   project-mailbox member add alpha.io alice --display Alice
-  project-mailbox token issue alpha.io alice
-  project-mailbox respond --project alpha.io --member bob --folder ~/code/alpha.io
+  project-mailbox token issue alice
+  project-mailbox respond --project alpha.io --folder ~/code/alpha.io
   project-mailbox serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
 `;
 
@@ -87,13 +93,23 @@ function printProjects(projects) {
   }
 }
 
+function printPeople(people) {
+  if (people.length === 0) {
+    console.log('no people');
+    return;
+  }
+  for (const person of people) {
+    console.log(`${person.name}\t${person.display_name}`);
+  }
+}
+
 function printMembers(members) {
   if (members.length === 0) {
     console.log('no members');
     return;
   }
   for (const member of members) {
-    console.log(`${member.name}\t${member.display_name}`);
+    console.log(`${member.name}\t${member.display_name}\t${member.person_name}`);
   }
 }
 
@@ -102,10 +118,10 @@ function printTokens(tokens) {
     console.log('no tokens');
     return;
   }
-  console.log('id\tprefix\tmember\tcreated\tlast used\trevoked');
+  console.log('id\tprefix\tperson\tcreated\tlast used\trevoked');
   for (const token of tokens) {
     console.log(
-      `${token.id}\t${token.token_prefix}\t${token.member}\t${token.created_at}\t${
+      `${token.id}\t${token.token_prefix}\t${token.person}\t${token.created_at}\t${
         token.last_used_at ?? '-'
       }\t${token.revoked_at ?? '-'}`
     );
@@ -119,6 +135,11 @@ function printLog(threads) {
   }
   for (const thread of threads) {
     console.log(`#${thread.id} [${thread.status}] ${thread.subject}`);
+    console.log(
+      `    ${thread.created_by_name} -> ${thread.recipient_name ?? 'unknown'}  next ${
+        thread.next_member_name ?? 'unknown'
+      }`
+    );
     console.log(`    created ${thread.created_at}  updated ${thread.updated_at}`);
     for (const message of thread.messages) {
       console.log(`    [${message.id}] ${message.from_name}: ${message.body}`);
@@ -145,6 +166,7 @@ async function main() {
       interval: { type: 'string' },
       timeout: { type: 'string' },
       'max-answers': { type: 'string' },
+      'max-attempts': { type: 'string' },
       once: { type: 'boolean' },
       host: { type: 'string' },
       port: { type: 'string' },
@@ -232,12 +254,27 @@ async function main() {
       maxAnswers: values['max-answers']
         ? numberOption(values['max-answers'], 1)
         : Infinity,
+      maxAttempts: numberOption(values['max-attempts'], 3),
     });
     return;
   }
 
   const db = openDatabase(dbPath);
   try {
+    if (command === 'person' && positionals[1] === 'add') {
+      const person = addPerson(db, {
+        name: positionals[2],
+        displayName: values.display,
+      });
+      console.log(`added person ${person.name} (${person.display_name})`);
+      return;
+    }
+
+    if (command === 'person' && positionals[1] === 'list') {
+      printPeople(listPeople(db));
+      return;
+    }
+
     if (command === 'project' && positionals[1] === 'add') {
       const project = createProject(db, {
         slug: positionals[2],
@@ -254,10 +291,10 @@ async function main() {
 
     if (command === 'member' && positionals[1] === 'add') {
       const member = addMember(db, positionals[2], {
-        name: positionals[3],
+        personName: positionals[3],
         displayName: values.display,
       });
-      console.log(`added member ${member.name} to ${positionals[2]}`);
+      console.log(`added ${member.person_name} to ${positionals[2]} as ${member.name}`);
       return;
     }
 
@@ -267,10 +304,11 @@ async function main() {
     }
 
     if (command === 'token' && positionals[1] === 'issue') {
-      const token = issueToken(db, positionals[2], positionals[3]);
-      console.log(`token ${token.id} for ${token.project}/${token.member}`);
+      const token = issueToken(db, positionals[2]);
+      console.log(`token ${token.id} for ${token.person}`);
       console.log(token.token);
       console.log('Store it now. It is not shown again.');
+      console.log('This key works in every project the person belongs to.');
       return;
     }
 
@@ -280,7 +318,7 @@ async function main() {
     }
 
     if (command === 'token' && positionals[1] === 'revoke') {
-      const count = revokeToken(db, positionals[2], positionals[3]);
+      const count = revokeToken(db, positionals[2]);
       console.log(`revoked ${count} token`);
       return;
     }

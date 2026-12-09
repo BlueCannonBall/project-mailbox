@@ -158,13 +158,33 @@ Reply with the answer only. No preamble.`;
   return prompt.length > MAX_PROMPT_CHARS ? prompt.slice(0, MAX_PROMPT_CHARS) : prompt;
 }
 
-async function answerThread({ client, configDir, project, member, runner, model, command, timeoutMs, logger }) {
-  const inbox = (await client.callTool({ name: 'inbox', arguments: { unread_only: false, limit: 20 } }))
-    .structuredContent;
+async function answerThread({
+  client,
+  configDir,
+  project,
+  member,
+  runner,
+  model,
+  command,
+  timeoutMs,
+  maxAttempts,
+  attempts,
+  logger,
+}) {
+  const inbox = (
+    await client.callTool({
+      name: 'inbox',
+      arguments: { project, unread_only: false, waiting_for_me: true, limit: 20 },
+    })
+  ).structuredContent;
   if (!inbox || inbox.threads.length === 0) return 0;
 
   let answered = 0;
   for (const item of inbox.threads) {
+    if (item.status !== 'open' || item.next_member !== member || item.recipient !== member) {
+      continue;
+    }
+
     const threadResult = await client.callTool({
       name: 'read_thread',
       arguments: { thread_id: item.thread_id, limit: 30, mark_read: false },
@@ -175,12 +195,31 @@ async function answerThread({ client, configDir, project, member, runner, model,
     }
 
     const thread = threadResult.structuredContent;
+    if (
+      thread.thread.status !== 'open' ||
+      thread.thread.next_member !== member ||
+      thread.thread.recipient !== member
+    ) {
+      continue;
+    }
+
     const messages = thread.messages;
     const latest = messages.at(-1);
     if (!latest || latest.is_self) continue;
 
     const latestPeer = [...messages].reverse().find((message) => !message.is_self);
     if (!latestPeer) continue;
+
+    const attemptKey = `${thread.thread.id}:${latest.id}`;
+    const attemptCount = attempts.get(attemptKey) ?? 0;
+    if (attemptCount >= maxAttempts) {
+      log(logger, 'answer_skipped', {
+        thread_id: thread.thread.id,
+        message_id: latest.id,
+        attempts: attemptCount,
+      });
+      continue;
+    }
 
     const prompt = buildPrompt({ project, member, thread: thread.thread, messages, latestPeer });
     const invocation = invocationFor({ runner, command, prompt, model });
@@ -211,9 +250,11 @@ async function answerThread({ client, configDir, project, member, runner, model,
       }
       result = text;
     } catch (error) {
+      attempts.set(attemptKey, attemptCount + 1);
       log(logger, 'answer_error', {
         thread_id: thread.thread.id,
         message_id: latest.id,
+        attempts: attemptCount + 1,
         error: error instanceof Error ? error.message : String(error),
       });
       continue;
@@ -232,6 +273,7 @@ async function answerThread({ client, configDir, project, member, runner, model,
       continue;
     }
 
+    attempts.delete(attemptKey);
     answered += 1;
     log(logger, 'answer_sent', {
       thread_id: thread.thread.id,
@@ -254,13 +296,13 @@ export async function runResponder({
   command,
   intervalMs = 10_000,
   timeoutMs = 180_000,
-  once = false,
   maxAnswers = Infinity,
+  maxAttempts = 3,
+  once = false,
   logger = console,
 }) {
   if (!token) throw new MailboxError('MAILBOX_TOKEN is required', 'INVALID');
   if (!project) throw new MailboxError('project is required', 'INVALID');
-  if (!member) throw new MailboxError('member is required', 'INVALID');
   if (!folder) throw new MailboxError('project folder is required', 'INVALID');
 
   const prepared = prepareResponderConfig(folder, { model });
@@ -268,39 +310,48 @@ export async function runResponder({
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
-  const client = new Client({ name: 'project-mailbox-responder', version: '0.1.0' });
+  const client = new Client({ name: 'project-mailbox-responder', version: '0.2.0' });
 
   await client.connect(transport);
   try {
     const identity = (
-      await client.callTool({ name: 'whoami', arguments: {} })
+      await client.callTool({ name: 'whoami', arguments: { project } })
     ).structuredContent;
-    if (!identity || identity.project !== project || identity.member !== member) {
+    if (!identity || identity.project !== project || !identity.member) {
       throw new MailboxError(
-        `token belongs to ${identity?.project ?? 'unknown'}/${identity?.member ?? 'unknown'}, not ${project}/${member}`,
+        `token cannot access project ${project}`,
+        'DENIED'
+      );
+    }
+    if (member && identity.member !== member) {
+      throw new MailboxError(
+        `token acts as ${identity.member} in ${project}, not ${member}`,
         'DENIED'
       );
     }
 
     log(logger, 'responder_started', {
       project,
-      member,
+      member: identity.member,
       folder: prepared.root,
       runner,
       interval_seconds: Math.round(intervalMs / 1000),
     });
 
     let total = 0;
+    const attempts = new Map();
     while (true) {
       const count = await answerThread({
         client,
         configDir: prepared.configDir,
         project,
-        member,
+        member: identity.member,
         runner,
         model,
         command,
         timeoutMs,
+        maxAttempts,
+        attempts,
         logger,
       });
       total += count;

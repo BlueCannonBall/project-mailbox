@@ -48,7 +48,7 @@ const folder = new ProjectFiles(values.root, {
 });
 
 serveStdio(() => {
-  const server = new McpServer({ name: 'project_files', version: '0.1.0' });
+  const server = new McpServer({ name: 'project_files', version: '0.2.0' });
 
   server.registerTool(
     'list',
