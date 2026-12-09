@@ -152,7 +152,7 @@ The runner choices.
 1. `opencode` runs the normal OpenCode agent in the project folder. It was tested end to end.
 2. `claude` uses `--bare`, `--strict-mcp-config` and a tool denylist. It is implemented but not tested.
 3. `codex` uses `codex exec --sandbox read-only` in the project folder. It was tested end to end. Its shell can still read outside the project when the sandbox is off.
-4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end without bwrap. Its native tools can still read outside the project when the sandbox is off. Inside bwrap it currently fails authentication.
+4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end without bwrap. Its native tools can still read outside the project when the sandbox is off. Inside bwrap it currently fails authentication because it needs the D-Bus session bus.
 5. `command` runs a JSON array you provide. The prompt is appended.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Codex is token heavy. One live answer used about 71000 input tokens. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
@@ -163,7 +163,7 @@ On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts
 
 The runner's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini`. A runner with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
 
-OpenCode normally talks to a shared background service. The responder passes `--standalone`, so its private server and tools run inside bwrap. Without that flag, the tools would run outside the sandbox. Codex `exec` runs in one process. Antigravity currently fails inside bwrap with an authentication error because its auth is not in the mounted `~/.gemini` folder. Use it without the sandbox until that is fixed.
+OpenCode normally talks to a shared background service. The responder passes `--standalone`, so its private server and tools run inside bwrap. Without that flag, the tools would run outside the sandbox. Codex `exec` runs in one process. Antigravity reads `~/.gemini` and `~/.config/antigravity/credential-user-scope`, then authenticates through the D-Bus session bus at `/run/user/1000/bus`. The sandbox does not mount the bus because that would expose your session keyring. So Antigravity still fails authentication inside bwrap. Use it without the sandbox until that is fixed.
 
 The sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
 

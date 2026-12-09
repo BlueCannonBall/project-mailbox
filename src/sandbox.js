@@ -11,8 +11,14 @@ const RUNNER_MOUNTS = {
     ['.config/opencode', 'ro'],
   ],
   codex: [['.codex', 'rw']],
-  antigravity: [['.gemini', 'rw']],
-  agy: [['.gemini', 'rw']],
+  antigravity: [
+    ['.gemini', 'rw'],
+    ['.config/antigravity', 'rw'],
+  ],
+  agy: [
+    ['.gemini', 'rw'],
+    ['.config/antigravity', 'rw'],
+  ],
   claude: [
     ['.claude', 'rw'],
     ['.config/claude', 'ro'],
