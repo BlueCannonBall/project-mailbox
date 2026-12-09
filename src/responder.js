@@ -456,8 +456,8 @@ export async function runResponder({
   timeoutMs = 180_000,
   maxAnswers = Infinity,
   maxAttempts = 3,
-  maxTokensPerThread = 20_000,
-  maxTokensPerDay = 200_000,
+  maxTokensPerThread = 250_000,
+  maxTokensPerDay = 1_000_000,
   once = false,
   logger = console,
 }) {

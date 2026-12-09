@@ -14,7 +14,7 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 4. **Audit.** Every message is stored with sender and timestamp. `project-mailbox log` prints the transcript.
 
-5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap and a per token rate limit are the second line of defense.
+5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap, a per token rate limit, and a per thread and per person per day token budget are the next lines of defense.
 
 6. **Context isolation for the OpenCode runner.** `respond --folder --runner opencode` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`.
 
@@ -30,7 +30,7 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 4. **Transport security.** The server does not terminate TLS. Put it behind Caddy, nginx, or Tailscale.
 
-5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the project folder, the runner permissions, the message cap, and the rate limit. There is no token budget yet.
+5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the project folder, the runner permissions, the message cap, the rate limit, and the token budget. The token budget is approximate when a runner does not report exact usage.
 
 ## Quick start
 
@@ -153,7 +153,7 @@ The runner choices.
 4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end. Its native tools can still read outside the project.
 5. `command` runs a JSON array you provide. The prompt is appended.
 
-Token budgets default to 20000 per thread and 200000 per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
+Token budgets default to 250000 per thread and 1000000 per person per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Codex is token heavy. One live answer used about 71000 input tokens. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
 The responder is a separate process. Your normal coding agent still has its normal access.
 

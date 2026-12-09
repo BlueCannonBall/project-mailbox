@@ -47,7 +47,7 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 13. The generated temporary `opencode.jsonc` must keep a final `*` deny followed by a `project_files_*` allow, and must keep `mcp.use *` denied with `project_files` allowed. The live tool list should contain only the three project file tools.
 14. The responder runs the child OpenCode with its working directory set to the temporary config folder, not the project. The project file server is rooted at `--folder`. Do not change the working directory to the project or the child will load the project config and escape the tool restrictions.
 15. Only the OpenCode runner has strict file isolation. Codex and Antigravity were tested end to end but their sandbox flags still allow reading outside the project. Do not claim otherwise in docs or logs.
-16. Token usage is recorded only when a runner reports it. Otherwise it is estimated from characters. The budget defaults are 20000 per thread and 200000 per person per day.
+16. Token usage is recorded only when a runner reports it. Otherwise it is estimated from characters. The budget defaults are 250000 per thread and 1000000 per person per day. Codex can use about 71000 input tokens for one answer.
 
 ## Testing
 
@@ -61,7 +61,7 @@ Live checks are documented in the README. OpenCode read a project folder file an
 - The install-responder command writes systemd units and is Linux only. macOS needs launchd and Windows needs Task Scheduler or a wrapper.
 - No web UI. Admin access is the local CLI.
 - No approval queue, by design. The responder answers automatically.
-- No token budget yet. The message cap and rate limit are the current loop guards.
+- Token budgets are approximate when a runner does not report exact usage. Defaults are 250000 per thread and 1000000 per person per day.
 - No OS sandbox around the runner. The project file tools confine the model, not the process.
 - The Claude runner is implemented but untested. Hermes and Grok Build need runners.
 - Codex and Antigravity can read outside the project with their current flags. Use them only on folders with no secrets, or add an OS sandbox.

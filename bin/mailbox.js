@@ -58,8 +58,8 @@ Options:
   --timeout N            Seconds allowed for one answer. Default: 180
   --max-answers N        Stop after N answers
   --max-attempts N       Tries per unanswered message in one run. Default: 3
-  --max-tokens-per-thread N  Token budget for one thread. Default: 20000
-  --max-tokens-per-day N     Token budget per person per day. Default: 200000
+  --max-tokens-per-thread N  Token budget for one thread. Default: 250000
+  --max-tokens-per-day N     Token budget per person per day. Default: 1000000
   --once                 Poll once and exit
   --unit-name NAME       systemd unit name for install-responder
   --force                Overwrite an existing systemd unit or env file
@@ -339,8 +339,8 @@ async function main() {
         ? numberOption(values['max-answers'], 1)
         : Infinity,
       maxAttempts: numberOption(values['max-attempts'], 3),
-      maxTokensPerThread: numberOption(values['max-tokens-per-thread'], 20_000),
-      maxTokensPerDay: numberOption(values['max-tokens-per-day'], 200_000),
+      maxTokensPerThread: numberOption(values['max-tokens-per-thread'], 250_000),
+      maxTokensPerDay: numberOption(values['max-tokens-per-day'], 1_000_000),
     });
     return;
   }
