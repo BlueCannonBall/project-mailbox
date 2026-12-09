@@ -1,0 +1,23 @@
+{
+  "name": "project-mailbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Project scoped MCP mailbox for agent to agent questions",
+  "bin": {
+    "project-mailbox": "bin/mailbox.js"
+  },
+  "scripts": {
+    "start": "node bin/mailbox.js serve",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.6.7"
+  }
+}

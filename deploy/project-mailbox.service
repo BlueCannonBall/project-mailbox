@@ -1,0 +1,20 @@
+[Unit]
+Description=project-mailbox MCP relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Documents/project-mailbox
+ExecStart=/usr/bin/node %h/Documents/project-mailbox/bin/mailbox.js serve --db %h/mailbox/mailbox.db --host 127.0.0.1 --port 8787 --allowed-host mailbox.example.com
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/mailbox
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=default.target
