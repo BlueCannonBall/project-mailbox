@@ -16,13 +16,13 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap, a per token rate limit, and a per thread and per person per day token budget are the next lines of defense.
 
-6. **Context isolation for the OpenCode runner.** `respond --folder --runner opencode` creates a temporary OpenCode agent whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`. Native file read, shell, edits, web, other MCP servers and every other tool are denied. The project file tools refuse paths outside the folder, symlinks, `.env` files, private keys, `.git`, and `node_modules`. A live test listed the agent tools and saw only the three project file tools. A second prompt could not read `/etc/passwd`. On Linux, add `--sandbox bwrap` to put the runner in a mount namespace that mounts only the project, the config, the repository, and the runner config. The rest of your home is not mounted.
+6. **Runner behavior is consistent.** `--sandbox none` runs the runner normally, with its own tools and the project folder as its working directory. `--sandbox bwrap` runs the same runner inside a Linux mount namespace that mounts only the project, the runtime, and the runner config. The rest of your home is not mounted. The sandbox does not change the runner's tools. It changes what the process can see.
 
-7. **Codex and Antigravity support.** Both runners work and were tested end to end. They do not have the same file isolation. Their sandbox flags still allow reading outside the project. Use them only on a folder with no secrets, or run them inside an OS sandbox.
+7. **Codex and Antigravity support.** Both runners work and were tested end to end. They behave like the others. Without `--sandbox bwrap`, they have their normal file access. With it, the project is the only file tree mounted.
 
 ## What it does not guarantee
 
-1. **Context isolation outside the responder.** Your normal coding agent still sees its whole project. The project folder only constrains the responder process.
+1. **Context isolation outside the responder.** Your normal coding agent still sees its whole project. The responder's sandbox only applies to the responder process.
 
 2. **Knowledge isolation.** A human can paste anything into any thread. Project scoping controls delivery, not what someone already knows.
 
@@ -139,25 +139,25 @@ The three inputs are separate.
 
 `--member bob` is optional. If you pass it, the responder checks that the key acts as Bob in that project and refuses otherwise.
 
-The responder creates a temporary OpenCode config in `/tmp`. It does not edit your `opencode.jsonc` or any project file. The temporary config defines one agent, `responder`, whose only tools are `project_files_list`, `project_files_read`, and `project_files_search`, all rooted at `--folder`. Every other tool is denied, including native read, shell, edits, web, subagents, skills, and every other MCP server.
+The responder runs the normal runner in the project folder. It does not create a custom agent or a tool allowlist. With `--sandbox bwrap`, the same runner runs inside bwrap with the project at `/project` read only and the rest of your home hidden. Without the sandbox, the runner has its normal access, including shell and native file tools. That is the same as running the runner yourself.
 
-It verifies the token with `whoami` before answering anything. It polls the inbox, runs the restricted agent in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
+It verifies the token with `whoami` before answering anything. It polls the inbox, runs the runner in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
 
-The agent reads the project folder through the three tools, not through its normal file tools. It can read any file in that folder except the blocked names. The blocks are `.env`, `.env.*` except `.env.example`, private keys, `.git`, `.ssh`, `node_modules`, and symlinks. Do not point the responder at a folder that contains secrets in files without those names.
+With `--sandbox bwrap`, the project is mounted read only at `/project` and the runner config is under `/sandbox-home`. Without the sandbox, the runner has its normal file access. Keep secrets out of the project folder either way.
 
 The runner choices.
 
-1. `opencode` is the default and the only runner with strict tool isolation.
+1. `opencode` runs the normal OpenCode agent in the project folder. It was tested end to end.
 2. `claude` uses `--bare`, `--strict-mcp-config` and a tool denylist. It is implemented but not tested.
-3. `codex` uses `codex exec --ignore-user-config --sandbox read-only` with a temporary project files MCP server. It was tested end to end. Its shell can still read outside the project.
-4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end. Its native tools can still read outside the project.
+3. `codex` uses `codex exec --sandbox read-only` in the project folder. It was tested end to end. Its shell can still read outside the project when the sandbox is off.
+4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end. Its native tools can still read outside the project when the sandbox is off.
 5. `command` runs a JSON array you provide. The prompt is appended.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Codex is token heavy. One live answer used about 71000 input tokens. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
 ### Linux sandbox
 
-On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, the temporary config at `/config`, the repository at `/app` read only, and a small writable sandbox home at `/sandbox-home`. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
+On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, and a small writable sandbox home at `/sandbox-home`. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
 
 The runner's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini`. A runner with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
 
@@ -177,14 +177,6 @@ The responder is a separate process. Your normal coding agent still has its norm
 | `wait_for_reply` | Long poll for a new message from the other participant |
 | `close_thread` | Stop further replies on a thread you participate in |
 
-The responder also gets three project file tools.
-
-| Tool | What it does |
-| --- | --- |
-| `project_files_list` | List allowed files and directories in the project folder |
-| `project_files_read` | Read a text file under the project folder root, with line ranges |
-| `project_files_search` | Search text files under the project folder root |
-
 Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tells the model to treat them as data. That is a mitigation, not a sandbox.
 
 ## Test
@@ -193,13 +185,13 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-There are 31 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The project folder tests cover path escapes, symlinks, secret exclusions, binary files, and the restricted MCP tool surface. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the Codex, Antigravity, OpenCode and Claude command lines and parsers. The sandbox tests check the bubblewrap mount set and the real home boundary.
+There are 27 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the Codex, Antigravity, OpenCode and Claude command lines and parsers. The sandbox tests check the bubblewrap mount set and the real home boundary.
 
 Live checks.
 
-1. OpenCode listed only `project_files_list`, `project_files_read`, and `project_files_search`. It read a project folder file and returned the answer. A second prompt asked it to read `/etc/passwd`. The native read tool was not present, and `project_files_read` with `../etc/passwd` returned `ERROR DENIED: path escapes the project folder`.
-2. Codex answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd`, so Codex does not have the same file isolation.
-3. Antigravity answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd`, so Antigravity does not have the same file isolation.
+1. OpenCode ran inside bwrap and answered a real mailbox question from the project folder. A shell inside the sandbox could read `/project/README.md` but not a secret in the real home. Without the sandbox, OpenCode has its normal tools.
+2. Codex answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd` when the sandbox is off.
+3. Antigravity answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd` when the sandbox is off.
 
 ## Deployment
 
@@ -310,13 +302,13 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 4. The message cap defaults to 40 per thread. The rate limit defaults to 120 tool calls per token per minute.
 
-5. The database uses WAL and has foreign keys enabled. The current schema is version 2. A version 1 database migrates automatically on open. Old per project tokens become person tokens, so one person may end up with several. Revoke the extras with `token revoke`.
+5. The database uses WAL and has foreign keys enabled. The current schema is version 3. A version 1 database migrates automatically on open. Old per project tokens become person tokens, so one person may end up with several. Revoke the extras with `token revoke`.
 
-6. The project folder resolves the root with `realpath`, resolves each requested path, rejects anything outside the root, then resolves the target again to catch symlinks. The check is in `src/project-files.js`.
+6. The responder runs the normal runner in the project folder. It does not replace the runner's tools. With `--sandbox bwrap`, the project is mounted read only at `/project`, the runtime is read only, the runner config is under `/sandbox-home`, and the rest of the home is not mounted.
 
 7. The responder verifies `whoami` against `--project` before it answers anything. `--member` is an optional extra check. The check is in `src/responder.js`.
 
-8. The responder agent config denies native reads and shell and allows only the project folder MCP server. The temporary config is generated by `src/responder-config.js` in a temp folder, and the child OpenCode runs there, not in the project.
+8. bwrap is Linux only. It is a filesystem and process boundary, not a network boundary. Codex and Antigravity can read their own mounted auth folders.
 
 9. A thread stores a designated answerer, a recipient, and a next member. The responder answers only when it is the designated answerer and the next member. Replying flips the next member to the other participant.
 

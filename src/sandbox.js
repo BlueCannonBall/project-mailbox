@@ -93,7 +93,7 @@ export function sandboxEnv(extra = {}) {
   return env;
 }
 
-export function buildBwrapArgs({ project, repo, configDir, sandboxHome, env }) {
+export function buildBwrapArgs({ project, sandboxHome, env }) {
   const args = [
     '--die-with-parent',
     '--unshare-pid',
@@ -128,13 +128,9 @@ export function buildBwrapArgs({ project, repo, configDir, sandboxHome, env }) {
     args.push(mount.mode === 'ro' ? '--ro-bind' : '--bind', mount.source, mount.destination);
   }
 
-  args.push('--dir', '/config');
-  args.push('--bind', configDir, '/config');
   args.push('--dir', '/project');
   args.push('--ro-bind', project, '/project');
-  args.push('--dir', '/app');
-  args.push('--ro-bind', repo, '/app');
-  args.push('--chdir', '/config');
+  args.push('--chdir', '/project');
   args.push('--clearenv');
 
   for (const [key, value] of Object.entries(env)) {

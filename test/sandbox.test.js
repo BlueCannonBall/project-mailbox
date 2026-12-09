@@ -30,7 +30,7 @@ test('prepareSandboxHome creates only the runner mount points', () => {
   }
 });
 
-test('buildBwrapArgs mounts the project, config, repo and hides the rest of home', () => {
+test('buildBwrapArgs mounts the project and hides the rest of home', () => {
   const root = mkdtempSync(join(tmpdir(), 'sandbox-args-test-'));
   const sandboxHome = {
     path: join(root, 'sandbox-home'),
@@ -45,8 +45,6 @@ test('buildBwrapArgs mounts the project, config, repo and hides the rest of home
 
   const args = buildBwrapArgs({
     project: '/host/project',
-    repo: '/host/repo',
-    configDir: '/host/config',
     sandboxHome,
     env: { HOME: '/sandbox-home', PATH: '/usr/bin' },
   });
@@ -57,10 +55,6 @@ test('buildBwrapArgs mounts the project, config, repo and hides the rest of home
   assert.ok(args.includes('/etc'));
   assert.ok(args.includes('/host/project'));
   assert.ok(args.includes('/project'));
-  assert.ok(args.includes('/host/config'));
-  assert.ok(args.includes('/config'));
-  assert.ok(args.includes('/host/repo'));
-  assert.ok(args.includes('/app'));
   assert.ok(args.includes('/sandbox-home'));
   assert.ok(args.includes('/sandbox-home/.codex'));
   assert.ok(args.includes('--clearenv'));
@@ -74,22 +68,15 @@ test('bwrap hides a secret in the real home and still reads the project', { skip
   const root = mkdtempSync(join(tmpdir(), 'sandbox-run-test-'));
   const home = join(root, 'home');
   const project = join(root, 'project');
-  const repo = join(root, 'repo');
-  const config = join(root, 'config');
   mkdirSync(join(home, '.ssh'), { recursive: true });
   mkdirSync(project, { recursive: true });
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(config, { recursive: true });
   writeFileSync(join(home, '.ssh', 'secret'), 'HOME_SECRET\n');
   writeFileSync(join(project, 'README.md'), 'PROJECT_NOTE\n');
-  writeFileSync(join(repo, 'marker'), 'repo\n');
 
   const sandboxHome = prepareSandboxHome({ runner: 'command', home });
   try {
     const args = buildBwrapArgs({
       project,
-      repo,
-      configDir: config,
       sandboxHome,
       env: { HOME: '/sandbox-home', PATH: '/usr/bin' },
     });

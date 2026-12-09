@@ -12,14 +12,13 @@ test('buildInvocation builds Codex, Antigravity, OpenCode and Claude commands', 
   assert.equal(codex.command, 'codex');
   assert.ok(codex.args.includes('exec'));
   assert.ok(codex.args.includes('--json'));
-  assert.ok(codex.args.includes('--ignore-user-config'));
   assert.ok(codex.args.includes('--sandbox'));
   assert.ok(codex.args.includes('read-only'));
+  assert.ok(codex.args.includes('approval_policy="never"'));
   assert.ok(codex.args.includes('-C'));
   assert.ok(codex.args.includes('/tmp/project'));
   assert.ok(codex.args.includes('-m'));
   assert.ok(codex.args.includes('gpt-6-luna'));
-  assert.ok(codex.args.some((arg) => arg.includes('mcp_servers.project_files')));
   assert.equal(codex.args.at(-1), 'hello');
 
   const agy = buildInvocation({
@@ -37,6 +36,7 @@ test('buildInvocation builds Codex, Antigravity, OpenCode and Claude commands', 
 
   const opencode = buildInvocation({ runner: 'opencode', prompt: 'hello' });
   assert.equal(opencode.command, 'opencode');
+  assert.ok(opencode.args.includes('--auto'));
   assert.equal(opencode.args.at(-1), 'hello');
 
   const claude = buildInvocation({ runner: 'claude', prompt: 'hello' });
