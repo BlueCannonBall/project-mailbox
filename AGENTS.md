@@ -47,13 +47,13 @@ node bin/mailbox.js ui --db ./mailbox.db
 9. Every thread stores `created_by`, `recipient` and `next_member`. `ask` sets `next_member` to the recipient. `reply` flips it to the other participant. The responder answers only when it is `recipient` and `next_member`.
 10. The responder must verify `whoami` before answering. For one project, check that project. For a config, call `whoami` once and check every configured project. A token for a person who is not a member is a hard error.
 11. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
-12. The responder must use the ACP client for every built-in runner. Do not add per harness CLI parsers or flag lists. The ACP client allows read, search and think, and denies edit, delete, move, execute, fetch and switch mode.
+12. The responder must use the ACP client for every built-in runner. Do not add per harness CLI parsers or flag lists. The ACP client allows read, search and think, and denies edit, delete, move, execute, fetch and switch mode. It tries ACP v1, then v2 when the server rejects the v1 initialize. Do not add per harness protocol branches.
 13. Token usage comes from the ACP response. The plain command runner estimates from characters. The budget defaults are 250000 per thread and 1000000 per person per day.
 14. The bwrap sandbox mounts the project read only at `/project`, the runtime read only, and the ACP server config under `/sandbox-home`. Harness state directories are mounted through a temporary overlay so reads see the real state and writes go to a tmpfs. It must not mount the rest of the user home.
 15. The bwrap sandbox keeps network access for the model API. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
 16. Only the sandbox provides file isolation. Without it, every ACP server can read outside the project. Do not claim otherwise in docs or logs.
-17. OpenCode's ACP server was tested inside bwrap. Its read tool could not see the real home. The other ACP servers were not tested inside bwrap.
-18. Antigravity's ACP server is untested inside bwrap. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount, so expect the same failure as its CLI.
+17. OpenCode's ACP server was tested inside bwrap. Its read tool could not see the real home. Codex's ACP server was tested plain and inside bwrap. Antigravity's ACP server was tested plain.
+18. Antigravity's ACP server fails inside bwrap with `Authentication required`. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount. Use it without bwrap.
 19. The ACP server must not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
 20. Harness state directories must be mounted through a temporary overlay, not read write. OpenCode's project sweep archives projects whose worktree it cannot see, and every harness has background jobs that can mutate its own store. The overlay keeps reads working and discards every write. Outside bwrap, the responder relies on `session/delete` to remove the ACP session after each answer. Do not add per harness state variables.
 
@@ -68,12 +68,12 @@ Live checks are documented in the README. OpenCode ACP ran inside bwrap and answ
 - No TLS. Use Caddy, nginx, or Tailscale.
 - The install-responder command writes systemd, launchd, and Task Scheduler files. The macOS and Windows services were not run here.
 - The UI is local only. It binds to loopback and is admin access.
-- The UI responder page configures a responder on the machine running the UI. It is not a remote control for other machines.
+- The responder UI configures a responder on the machine running it. It is not a remote control for other machines.
 - No approval queue, by design. The responder answers automatically.
 - Token budgets come from ACP usage. The plain command runner estimates. Defaults are 250000 per thread and 1000000 per person per day.
 - The bwrap sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
 - Claude Code, Hermes and Grok Build ACP paths are untested here. Their launch commands come from their documentation.
-- Antigravity ACP inside bwrap is untested and likely fails authentication through the session bus.
+- Antigravity ACP inside bwrap fails authentication through the session bus. Use it without bwrap.
 - Without the sandbox, every ACP server can read outside the project. Use `--sandbox bwrap` on Linux, or keep secrets out of the project folder.
 - The ACP client does not implement client-side file or terminal methods. Harnesses that require them may not work.
 - Plaintext at rest. The relay operator can read every message.

@@ -186,9 +186,11 @@ The runner choices.
 2. `claude` starts `claude-agent-acp`. Install it with `npm install -g @agentclientprotocol/claude-agent-acp`. Not tested here.
 3. `hermes` starts `hermes acp`. Not tested here.
 4. `grok` starts `grok agent stdio`. Not tested here.
-5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Not tested here.
-6. `antigravity` starts `agy acp`. Not tested here.
+5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Tested end to end, including inside bwrap. It uses ACP v2.
+6. `antigravity` starts `agy acp`. Tested without bwrap. Inside bwrap it fails authentication because it needs the session bus.
 7. `command` starts a custom ACP server from a JSON array.
+
+The client tries ACP v1, then v2 when the server rejects the v1 initialize. That is protocol negotiation, not a per harness branch.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
@@ -260,9 +262,10 @@ There are 44 tests. The store tests cover asking, replying, unread state, long p
 Live checks.
 
 1. OpenCode ACP ran inside bwrap and answered a real mailbox question from the project folder. Its read tool could not see a secret in the real home.
-2. The ACP permission policy allows read, search and think, and denies execute, edit, delete, move, fetch and switch mode.
-3. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Their ACP launch commands come from their documentation.
-4. Antigravity ACP inside bwrap is untested. Its auth uses the session bus, so expect the same failure as its CLI.
+2. Codex ACP answered `OK` both plain and inside bwrap. It uses ACP v2, and the client fell back from v1.
+3. Antigravity ACP answered `OK` without bwrap. Inside bwrap it failed with `Authentication required`, because it needs the session bus.
+4. The ACP permission policy allows read, search and think, and denies execute, edit, delete, move, fetch and switch mode.
+5. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Their ACP launch commands come from their documentation.
 
 ## Deployment
 

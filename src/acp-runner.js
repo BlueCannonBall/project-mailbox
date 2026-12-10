@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
-import { client, methods, ndJsonStream } from '@agentclientprotocol/sdk';
+import {
+  client as clientV1,
+  methods as methodsV1,
+  ndJsonStream as ndJsonStreamV1,
+} from '@agentclientprotocol/sdk';
+import {
+  client as clientV2,
+  methods as methodsV2,
+  ndJsonStream as ndJsonStreamV2,
+} from '@agentclientprotocol/sdk/experimental/v2';
 
 const ACP_COMMANDS = {
   opencode: ['opencode', 'acp'],
@@ -37,15 +46,7 @@ export function decidePermission(params) {
     : { outcome: 'cancelled' };
 }
 
-export async function runAcp({
-  command,
-  args,
-  processCwd,
-  sessionCwd,
-  prompt,
-  timeoutMs,
-  env,
-}) {
+function startServer({ command, args, processCwd, env }) {
   const childEnv = { ...env };
   delete childEnv.MAILBOX_TOKEN;
 
@@ -66,31 +67,72 @@ export async function runAcp({
     stderr += chunk;
   });
 
-  const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
-  const app = client({ name: 'project-mailbox-responder' }).onRequest(
-    methods.client.session.requestPermission,
-    ({ params }) => decidePermission(params)
-  );
+  return { child, stderr: () => stderr };
+}
 
+function startTimeout(child, timeoutMs) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`ACP runner timed out after ${Math.round(timeoutMs / 1000)} seconds`));
+      reject(
+        new Error(`ACP runner timed out after ${Math.round(timeoutMs / 1000)} seconds`)
+      );
     }, timeoutMs);
   });
+  return { timeout, clear: () => clearTimeout(timer) };
+}
+
+function usageOf(response) {
+  const usage = response.usage ?? {};
+  return {
+    inputTokens: Number(usage.inputTokens) || 0,
+    outputTokens:
+      (Number(usage.outputTokens) || 0) + (Number(usage.thoughtTokens) || 0),
+  };
+}
+
+function failure(error, stderr, promptStarted) {
+  const message = error instanceof Error ? error.message : String(error);
+  const detail = stderr.trim() ? `: ${stderr.trim().slice(-800)}` : '';
+  const wrapped = new Error(`${message}${detail}`);
+  wrapped.promptStarted = promptStarted;
+  return wrapped;
+}
+
+async function attemptV1({
+  command,
+  args,
+  processCwd,
+  sessionCwd,
+  prompt,
+  timeoutMs,
+  env,
+}) {
+  const { child, stderr } = startServer({ command, args, processCwd, env });
+  const stream = ndJsonStreamV1(
+    Writable.toWeb(child.stdin),
+    Readable.toWeb(child.stdout)
+  );
+  const app = clientV1({ name: 'project-mailbox-responder' }).onRequest(
+    methodsV1.client.session.requestPermission,
+    ({ params }) => decidePermission(params)
+  );
+  const { timeout, clear } = startTimeout(child, timeoutMs);
+  let promptStarted = false;
 
   try {
     return await Promise.race([
       app.connectWith(stream, async (ctx) => {
         const session = await ctx.buildSession(sessionCwd).start();
+        promptStarted = true;
         const promptPromise = session.prompt(prompt);
         const text = await session.readText();
         const response = await promptPromise;
 
         let sessionDeleted = false;
         try {
-          await ctx.request(methods.agent.session.delete, {
+          await ctx.request(methodsV1.agent.session.delete, {
             sessionId: session.sessionId,
           });
           sessionDeleted = true;
@@ -99,23 +141,96 @@ export async function runAcp({
         }
         session.dispose();
 
-        const usage = response.usage ?? {};
         return {
           text: text.trim(),
-          inputTokens: Number(usage.inputTokens) || 0,
-          outputTokens:
-            (Number(usage.outputTokens) || 0) + (Number(usage.thoughtTokens) || 0),
+          ...usageOf(response),
           sessionDeleted,
         };
       }),
       timeout,
     ]);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const detail = stderr.trim() ? `: ${stderr.trim().slice(-800)}` : '';
-    throw new Error(`${message}${detail}`);
+    throw failure(error, stderr(), promptStarted);
   } finally {
-    clearTimeout(timer);
+    clear();
     child.kill('SIGTERM');
+  }
+}
+
+async function attemptV2({
+  command,
+  args,
+  processCwd,
+  sessionCwd,
+  prompt,
+  timeoutMs,
+  env,
+}) {
+  const { child, stderr } = startServer({ command, args, processCwd, env });
+  const stream = ndJsonStreamV2(
+    Writable.toWeb(child.stdin),
+    Readable.toWeb(child.stdout)
+  );
+  const app = clientV2({ name: 'project-mailbox-responder' }).onRequest(
+    methodsV2.client.session.requestPermission,
+    ({ params }) => decidePermission(params)
+  );
+  const { timeout, clear } = startTimeout(child, timeoutMs);
+  let promptStarted = false;
+
+  try {
+    return await Promise.race([
+      app.connectWith(stream, async (ctx) => {
+        await ctx.request(methodsV2.agent.initialize, {
+          protocolVersion: 2,
+          info: { name: 'project-mailbox-responder', version: '0.2.0' },
+        });
+        const session = await ctx.buildSession(sessionCwd).start();
+        promptStarted = true;
+        const promptPromise = session.prompt(prompt);
+        const text = await session.readTextUntilIdle();
+        const response = await promptPromise;
+
+        let sessionDeleted = false;
+        try {
+          await ctx.request(methodsV2.agent.session.delete, {
+            sessionId: session.sessionId,
+          });
+          sessionDeleted = true;
+        } catch {
+          // Not every ACP server implements session/delete.
+        }
+        session.dispose();
+
+        return {
+          text: text.trim(),
+          ...usageOf(response),
+          sessionDeleted,
+        };
+      }),
+      timeout,
+    ]);
+  } catch (error) {
+    throw failure(error, stderr(), promptStarted);
+  } finally {
+    clear();
+    child.kill('SIGTERM');
+  }
+}
+
+export async function runAcp(options) {
+  try {
+    return await attemptV1(options);
+  } catch (error) {
+    const protocolError = /invalid request|method not found|protocol/i.test(
+      error.message
+    );
+    if (error.promptStarted || !protocolError) throw error;
+
+    try {
+      return await attemptV2(options);
+    } catch (v2Error) {
+      throw new Error(`v1: ${error.message}; v2: ${v2Error.message}`);
+    }
   }
 }

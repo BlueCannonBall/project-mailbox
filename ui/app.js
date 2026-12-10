@@ -182,7 +182,7 @@ async function renderProjects() {
           ${
             project.members.length === 0
               ? '<p class="muted">No members.</p>'
-              : `<table class="compact"><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
+              : `<table><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
                   ${project.members
                     .map(
                       (member) =>
