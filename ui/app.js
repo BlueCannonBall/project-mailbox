@@ -1,12 +1,7 @@
 const app = document.getElementById('app');
 const toastNode = document.getElementById('toast');
 let toastTimer;
-const appState = {
-  responder: true,
-  responderOnly: false,
-  mailboxUrl: null,
-  overview: null,
-};
+const appState = { mailboxUrl: null };
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -59,11 +54,7 @@ function checkItem(done, label, href, hint) {
 
 async function renderOverview() {
   const data = await api('/api/overview');
-  appState.overview = data;
-  appState.responder = data.responder !== false;
   appState.mailboxUrl = data.mailboxUrl ?? null;
-  const responderLink = document.querySelector('[data-route="responder"]');
-  if (responderLink) responderLink.style.display = appState.responder ? '' : 'none';
 
   const open = data.projects.reduce((sum, project) => sum + project.open_threads, 0);
   const waiting = data.projects.reduce(
@@ -79,8 +70,7 @@ async function renderOverview() {
   app.innerHTML = `
     ${pageHead(
       'Overview',
-      'The mailbox is the relay. The responder is an optional client on each machine.',
-      appState.responder ? '<a class="button" href="#responder">Responder settings</a>' : ''
+      'The mailbox is the relay. The responder is a separate program on each machine.'
     )}
     <section class="cards">
       <article class="card stat"><span>People</span><strong>${data.people.length}</strong></article>
@@ -106,8 +96,8 @@ async function renderOverview() {
                <div class="copy-row"><input readonly value="${escapeHtml(appState.mailboxUrl)}"><button class="small" data-copy-url>Copy</button></div>`
             : '<p class="muted">No public URL is configured. Start the UI with <code>--mailbox-url</code>.</p>'
         }
-        <h3>How it fits together</h3>
-        <p class="muted">The mailbox server stores threads and tokens. A responder is a separate client that polls the mailbox and runs an agent in a project folder. It runs on the machine that has the project folder, not on the mailbox server.</p>
+        <h3>Separate programs</h3>
+        <p class="muted">This page is the mailbox. The responder is a different program. Run <code>project-mailbox responder-ui</code> on the machine that has the project folder and the agent.</p>
       </article>
     </section>
     <section class="card">
@@ -471,246 +461,11 @@ function renderThreadDetail(detail) {
   }
 }
 
-async function renderResponder() {
-  const responderData = await api('/api/responder');
-  let projects = [];
-  let people = [];
-  if (!appState.responderOnly) {
-    const [projectsData, peopleData] = await Promise.all([
-      api('/api/projects'),
-      api('/api/people'),
-    ]);
-    projects = projectsData.projects;
-    people = peopleData.people;
-  }
-  const status = responderData.status ?? { installed: false, active: false };
-  const config = responderData.config ?? {
-    url: responderData.mailboxUrl ?? 'http://127.0.0.1:8787/mcp',
-    intervalSeconds: 10,
-    timeoutSeconds: 180,
-    maxAttempts: 3,
-    maxTokensPerThread: 250000,
-    maxTokensPerDay: 1000000,
-    projects: [{ project: '', folder: '', runner: 'opencode', sandbox: 'bwrap' }],
-  };
-
-  app.innerHTML = `
-    ${pageHead(
-      'Responder',
-      appState.responderOnly
-        ? 'This machine runs the responder. The mailbox is remote.'
-        : 'A responder is an optional client. It runs on the machine that has the project folder and the agent.'
-    )}
-    <div class="banner">
-      <strong>This page configures a responder on this machine.</strong>
-      The mailbox server does not run it. If your project folder is on your workstation, run the UI there.
-    </div>
-    <section class="card">
-      <div class="row between">
-        <div><h2>Service</h2><p class="muted">${escapeHtml(status.unitPath ?? '')}</p></div>
-        ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
-      </div>
-      <div class="row">
-        <button class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
-        <button class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
-        <button class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
-        <button class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
-      </div>
-      <pre id="action-output" class="output"></pre>
-      ${
-        status.installed && !status.active
-          ? `<pre class="output">systemctl --user daemon-reload
-systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-responder')}</pre>`
-          : ''
-      }
-    </section>
-    <section class="card">
-      <form id="responder-form" class="stack">
-        <div class="grid two">
-          <label>Mailbox URL <input name="url" value="${escapeHtml(config.url)}" required></label>
-          <label>Person <input name="person" list="people-list" value="${escapeHtml(config.person ?? '')}" placeholder="bob"></label>
-        </div>
-        <datalist id="people-list">${people
-          .map(
-            (person) =>
-              `<option value="${escapeHtml(person.name)}">${escapeHtml(person.display_name)}</option>`
-          )
-          .join('')}</datalist>
-        <datalist id="projects-list">${projects
-          .map(
-            (project) =>
-              `<option value="${escapeHtml(project.slug)}">${escapeHtml(project.name)}</option>`
-          )
-          .join('')}</datalist>
-        <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off" ${appState.responderOnly ? 'required' : ''}></label>
-        <p class="muted">${appState.responderOnly ? 'Paste the person token. It is written to the env file.' : 'Optional. Leave blank to issue a new token when installing.'}</p>
-        <div class="grid three">
-          <label>Interval seconds <input name="intervalSeconds" type="number" min="1" value="${config.intervalSeconds}"></label>
-          <label>Timeout seconds <input name="timeoutSeconds" type="number" min="1" value="${config.timeoutSeconds}"></label>
-          <label>Max attempts <input name="maxAttempts" type="number" min="1" value="${config.maxAttempts}"></label>
-        </div>
-        <div class="grid two">
-          <label>Tokens per thread <input name="maxTokensPerThread" type="number" min="1" value="${config.maxTokensPerThread}"></label>
-          <label>Tokens per person per day <input name="maxTokensPerDay" type="number" min="1" value="${config.maxTokensPerDay}"></label>
-        </div>
-        <h2>Projects</h2>
-        <div id="project-rows" class="stack"></div>
-        <button type="button" id="add-project-row" class="small">Add project</button>
-        <div class="row">
-          <button class="primary" type="submit">Save config</button>
-          <button type="button" id="install-responder">Install service</button>
-        </div>
-      </form>
-    </section>
-    <section class="card" id="install-result"></section>
-  `;
-
-  const rows = document.getElementById('project-rows');
-
-  const addRow = (project = {}) => {
-    const row = document.createElement('div');
-    row.className = 'project-row';
-    row.innerHTML = `
-      <label>Project <input name="project" list="projects-list" value="${escapeHtml(project.project ?? '')}" placeholder="alpha.io" required></label>
-      <label>Folder <input name="folder" value="${escapeHtml(project.folder ?? '')}" placeholder="/home/me/code/alpha.io" required></label>
-      <label>Runner <select name="runner">${['opencode', 'claude', 'hermes', 'grok', 'codex', 'antigravity', 'command']
-        .map(
-          (runner) =>
-            `<option value="${runner}" ${project.runner === runner ? 'selected' : ''}>${runner}</option>`
-        )
-        .join('')}</select></label>
-      <label>Sandbox <select name="sandbox">${['none', 'bwrap']
-        .map(
-          (sandbox) =>
-            `<option value="${sandbox}" ${project.sandbox === sandbox ? 'selected' : ''}>${sandbox}</option>`
-        )
-        .join('')}</select></label>
-      <label class="command-field">Command JSON <input name="command" value="${escapeHtml(project.command ? JSON.stringify(project.command) : '')}" placeholder='["my-acp-server"]'></label>
-      <button type="button" class="small danger remove-row">Remove</button>
-    `;
-    rows.appendChild(row);
-
-    const runner = row.querySelector('[name=runner]');
-    const commandField = row.querySelector('.command-field');
-    const toggleCommand = () => {
-      commandField.style.display = runner.value === 'command' ? '' : 'none';
-    };
-    runner.addEventListener('change', toggleCommand);
-    toggleCommand();
-    row.querySelector('.remove-row').addEventListener('click', () => row.remove());
-  };
-
-  for (const project of config.projects) addRow(project);
-  document.getElementById('add-project-row').addEventListener('click', () => {
-    addRow({ runner: 'opencode', sandbox: 'bwrap' });
-  });
-
-  const readForm = () => {
-    const form = new FormData(document.getElementById('responder-form'));
-    const projectRows = [...rows.querySelectorAll('.project-row')]
-      .map((row) => {
-        const runner = row.querySelector('[name=runner]').value;
-        const command = row.querySelector('[name=command]').value.trim();
-        return {
-          project: row.querySelector('[name=project]').value.trim(),
-          folder: row.querySelector('[name=folder]').value.trim(),
-          runner,
-          sandbox: row.querySelector('[name=sandbox]').value,
-          ...(runner === 'command' ? { command: JSON.parse(command) } : {}),
-        };
-      })
-      .filter((row) => row.project && row.folder);
-
-    return {
-      url: form.get('url'),
-      person: form.get('person') || undefined,
-      intervalSeconds: Number(form.get('intervalSeconds')),
-      timeoutSeconds: Number(form.get('timeoutSeconds')),
-      maxAttempts: Number(form.get('maxAttempts')),
-      maxTokensPerThread: Number(form.get('maxTokensPerThread')),
-      maxTokensPerDay: Number(form.get('maxTokensPerDay')),
-      projects: projectRows,
-    };
-  };
-
-  document.getElementById('responder-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    try {
-      const body = readForm();
-      if (body.projects.length === 0) throw new Error('add at least one project');
-      await api('/api/responder', {
-        method: 'PUT',
-        body: JSON.stringify(body),
-      });
-      showToast('Config saved', 'ok');
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
-  });
-
-  document.getElementById('install-responder').addEventListener('click', async () => {
-    try {
-      const body = readForm();
-      if (body.projects.length === 0) throw new Error('add at least one project');
-      if (!body.person) throw new Error('choose a person');
-      const tokenInput = document.querySelector('[name=token]');
-      const token = tokenInput?.value.trim() || undefined;
-      if (appState.responderOnly && !token) {
-        throw new Error('paste a mailbox token');
-      }
-      await api('/api/responder', {
-        method: 'PUT',
-        body: JSON.stringify(body),
-      });
-      const result = await api('/api/responder/install', {
-        method: 'POST',
-        body: JSON.stringify({ person: body.person, token }),
-      });
-      document.getElementById('install-result').innerHTML = `
-        <h2>Installed</h2>
-        <p><strong>Config</strong> <code>${escapeHtml(result.configPath)}</code></p>
-        <p><strong>Env</strong> <code>${escapeHtml(result.envPath)}</code></p>
-        <p><strong>Service</strong> <code>${escapeHtml(result.unitPath)}</code></p>
-        <h3>Next</h3>
-        <pre class="output">${escapeHtml(result.commands.join('\n'))}</pre>
-      `;
-      showToast('Service files written', 'ok');
-      await renderResponder();
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
-  });
-
-  for (const button of document.querySelectorAll('[data-action]')) {
-    button.addEventListener('click', async () => {
-      try {
-        const result = await api('/api/responder/action', {
-          method: 'POST',
-          body: JSON.stringify({ action: button.dataset.action }),
-        });
-        document.getElementById('action-output').textContent = result.ok
-          ? result.stdout || 'ok'
-          : result.error || result.stderr || 'failed';
-      } catch (error) {
-        showToast(error.message, 'error');
-      }
-    });
-  }
-}
-
 async function render() {
   const raw = location.hash.slice(1) || 'overview';
   const [route] = raw.split('?');
   for (const link of document.querySelectorAll('[data-route]')) {
     link.classList.toggle('active', link.dataset.route === route);
-  }
-  if (appState.responderOnly && route !== 'responder') {
-    location.hash = '#responder';
-    return;
-  }
-  if (route === 'responder' && !appState.responder) {
-    app.innerHTML = `${pageHead('Responder', 'This UI was started with the responder page disabled.')}<section class="card"><p class="muted">The responder is a separate client. Run the UI on the machine that has the project folder to configure it.</p><a class="button" href="#overview">Back to overview</a></section>`;
-    return;
   }
   app.innerHTML = '<p class="muted">Loading...</p>';
   try {
@@ -718,7 +473,6 @@ async function render() {
     else if (route === 'projects') await renderProjects();
     else if (route === 'people') await renderPeople();
     else if (route === 'threads') await renderThreads();
-    else if (route === 'responder') await renderResponder();
     else {
       app.innerHTML = `${pageHead('Not found', 'Choose a page above.')}`;
     }
@@ -748,30 +502,6 @@ function initTheme() {
   });
 }
 
-async function boot() {
-  try {
-    const overview = await api('/api/overview');
-    appState.overview = overview;
-    appState.responder = overview.responder !== false;
-    appState.responderOnly = overview.responderOnly === true;
-    appState.mailboxUrl = overview.mailboxUrl ?? null;
-  } catch {
-    // The first render will show the error.
-  }
-  if (appState.responderOnly) {
-    for (const route of ['overview', 'projects', 'people', 'threads']) {
-      const link = document.querySelector(`[data-route="${route}"]`);
-      if (link) link.style.display = 'none';
-    }
-    if (!location.hash || location.hash === '#overview') {
-      location.hash = '#responder';
-    }
-  }
-  const link = document.querySelector('[data-route="responder"]');
-  if (link) link.style.display = appState.responder ? '' : 'none';
-  render();
-}
-
 window.addEventListener('hashchange', render);
 initTheme();
-boot();
+render();

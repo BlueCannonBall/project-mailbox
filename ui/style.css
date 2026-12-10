@@ -10,8 +10,10 @@
   --accent-soft: #e8efff;
   --danger: #b42318;
   --danger-soft: #fdecec;
+  --danger-text: #ffffff;
   --ok: #067647;
   --ok-soft: #e7f6ee;
+  --ok-text: #ffffff;
   --radius: 12px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.06);
 }
@@ -29,8 +31,10 @@
     --accent-soft: #1a2740;
     --danger: #ff8a80;
     --danger-soft: #3a1d1d;
+    --danger-text: #1a0a08;
     --ok: #6ee7b7;
     --ok-soft: #123026;
+    --ok-text: #07130d;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   }
 }
@@ -47,8 +51,10 @@
   --accent-soft: #1a2740;
   --danger: #ff8a80;
   --danger-soft: #3a1d1d;
+  --danger-text: #1a0a08;
   --ok: #6ee7b7;
   --ok-soft: #123026;
+  --ok-text: #07130d;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
@@ -315,8 +321,8 @@ code {
 }
 
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
-.toast.ok { background: var(--ok); color: #ffffff; }
-.toast.error { background: var(--danger); color: #ffffff; }
+.toast.ok { background: var(--ok); color: var(--ok-text); }
+.toast.error { background: var(--danger); color: var(--danger-text); }
 
 .banner {
   background: var(--accent-soft);

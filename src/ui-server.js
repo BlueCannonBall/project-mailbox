@@ -1,16 +1,9 @@
 import { createServer as createHttpServer } from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from './db.js';
-import { installResponder } from './install-responder.js';
-import {
-  envPathForConfig,
-  responderPaths,
-  readResponderConfig,
-  writeResponderConfig,
-} from './config.js';
 import {
   addMember,
   addPerson,
@@ -112,56 +105,22 @@ function openBrowser(url) {
   }
 }
 
-function serviceAction({ action, unitName }) {
-  if (process.platform !== 'linux') {
-    return {
-      ok: false,
-      error: 'service control is only implemented on Linux',
-    };
-  }
-  if (!['start', 'stop', 'restart', 'status'].includes(action)) {
-    return { ok: false, error: `unknown action ${action}` };
-  }
-  const args =
-    action === 'status'
-      ? ['--user', 'is-active', unitName]
-      : ['--user', action, unitName];
-  const result = spawnSync('systemctl', args, {
-    encoding: 'utf8',
-    timeout: 10_000,
-  });
-  return {
-    ok: result.status === 0,
-    code: result.status,
-    stdout: String(result.stdout ?? '').trim(),
-    stderr: String(result.stderr ?? '').trim(),
-  };
-}
-
 export async function startUiServer({
   dbPath,
   host = '127.0.0.1',
   port = 8788,
-  configPath,
   token,
   open = false,
   quiet = false,
-  responder = true,
-  responderOnly = false,
   mailboxUrl,
 } = {}) {
-  if (!dbPath && !responderOnly) throw new Error('dbPath is required');
+  if (!dbPath) throw new Error('dbPath is required');
   if (!LOOPBACK.has(host)) {
     throw new Error('the UI only binds to a loopback address');
   }
-  if (responderOnly && responder === false) {
-    throw new Error('responderOnly needs the responder page');
-  }
 
-  const db = dbPath ? openDatabase(dbPath) : null;
+  const db = openDatabase(dbPath);
   const uiToken = token ?? randomBytes(24).toString('base64url');
-  const finalConfigPath = resolve(configPath ?? responderPaths().configPath);
-  const responderEnabled = responder !== false;
 
   const authorized = (req) => {
     const header = req.headers['x-ui-token'];
@@ -170,77 +129,16 @@ export async function startUiServer({
     return cookie.pm_ui === uiToken;
   };
 
-  const responderStatus = () => {
-    const paths = responderPaths();
-    const installed = responderEnabled && existsSync(paths.unitPath);
-    let active = false;
-    if (installed && process.platform === 'linux') {
-      const result = spawnSync('systemctl', ['--user', 'is-active', paths.unitName], {
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      active = result.status === 0;
-    }
-    return {
-      installed,
-      active,
-      unitName: paths.unitName,
-      unitPath: paths.unitPath,
-    };
-  };
-
   const handleApi = async (req, res, path, url) => {
     const method = req.method ?? 'GET';
 
-    if (!responderEnabled && path.startsWith('/api/responder')) {
-      sendJson(res, 404, { error: 'responder is not enabled in this UI' });
-      return;
-    }
-
-    if (
-      responderOnly &&
-      !path.startsWith('/api/responder') &&
-      path !== '/api/overview'
-    ) {
-      sendJson(res, 404, { error: 'not available in responder only mode' });
-      return;
-    }
-
     if (method === 'GET' && path === '/api/overview') {
-      const paths = responderPaths();
-      const config =
-        responderEnabled && existsSync(finalConfigPath)
-          ? readResponderConfig(finalConfigPath)
-          : null;
-
-      if (responderOnly) {
-        sendJson(res, 200, {
-          responder: true,
-          responderOnly: true,
-          mailboxUrl: mailboxUrl ?? null,
-          config,
-          configPath: finalConfigPath,
-          envPath: envPathForConfig(finalConfigPath, paths),
-          unitPath: paths.unitPath,
-          platform: process.platform,
-        });
-        return;
-      }
-
       const summaries = status(db);
       sendJson(res, 200, {
         people: listPeople(db),
         projects: summaries.projects,
         tokens: listTokens(db),
-        responder: responderEnabled,
-        responderOnly: false,
         mailboxUrl: mailboxUrl ?? null,
-        config,
-        configPath: responderEnabled ? finalConfigPath : null,
-        envPath: responderEnabled
-          ? envPathForConfig(finalConfigPath, paths)
-          : null,
-        unitPath: responderEnabled ? paths.unitPath : null,
         platform: process.platform,
       });
       return;
@@ -337,83 +235,6 @@ export async function startUiServer({
     const closeMatch = /^\/api\/threads\/(\d+)\/close$/.exec(path);
     if (method === 'POST' && closeMatch) {
       const result = adminCloseThread(db, Number(closeMatch[1]));
-      sendJson(res, 200, result);
-      return;
-    }
-
-    if (method === 'GET' && path === '/api/responder/status') {
-      sendJson(res, 200, responderStatus());
-      return;
-    }
-
-    if (method === 'GET' && path === '/api/responder') {
-      const config = existsSync(finalConfigPath)
-        ? readResponderConfig(finalConfigPath)
-        : null;
-      const paths = responderPaths();
-      sendJson(res, 200, {
-        config,
-        configPath: finalConfigPath,
-        envPath: envPathForConfig(finalConfigPath, paths),
-        unitPath: paths.unitPath,
-        mailboxUrl: mailboxUrl ?? null,
-        status: responderStatus(),
-        platform: process.platform,
-      });
-      return;
-    }
-
-    if (method === 'PUT' && path === '/api/responder') {
-      const body = await readJson(req);
-      const config = writeResponderConfig(finalConfigPath, body);
-      sendJson(res, 200, { config, configPath: finalConfigPath });
-      return;
-    }
-
-    if (method === 'POST' && path === '/api/responder/install') {
-      const body = await readJson(req);
-      if (!existsSync(finalConfigPath)) {
-        sendJson(res, 400, { error: 'save the responder config first' });
-        return;
-      }
-      const config = readResponderConfig(finalConfigPath);
-      const person = body.person ?? config.person;
-      if (!person) {
-        sendJson(res, 400, { error: 'person is required' });
-        return;
-      }
-      if (config.person !== person) {
-        config.person = person;
-        writeResponderConfig(finalConfigPath, config);
-      }
-      let actualToken = body.token;
-      if (!actualToken) {
-        if (responderOnly || !db) {
-          sendJson(res, 400, {
-            error: 'token is required in responder only mode',
-          });
-          return;
-        }
-        actualToken = issueToken(db, person).token;
-      }
-      const result = installResponder({
-        config,
-        configPath: finalConfigPath,
-        token: actualToken,
-        force: true,
-        writeConfig: false,
-      });
-      sendJson(res, 200, { ...result, tokenInstalled: true });
-      return;
-    }
-
-    if (method === 'POST' && path === '/api/responder/action') {
-      const body = await readJson(req);
-      const paths = responderPaths();
-      const result = serviceAction({
-        action: body.action,
-        unitName: paths.unitName,
-      });
       sendJson(res, 200, result);
       return;
     }
@@ -515,13 +336,12 @@ export async function startUiServer({
     port: actualPort,
     url,
     token: uiToken,
-    configPath: finalConfigPath,
     async close() {
       await new Promise((resolveClose) => {
         server.close(() => resolveClose());
         server.closeAllConnections?.();
       });
-      db?.close();
+      db.close();
     },
   };
 }
