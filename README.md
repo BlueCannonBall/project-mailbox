@@ -186,13 +186,13 @@ The runner choices.
 2. `claude` starts `claude-agent-acp`. Install it with `npm install -g @agentclientprotocol/claude-agent-acp`. Not tested here.
 3. `hermes` starts `hermes acp`. Not tested here.
 4. `grok` starts `grok agent stdio`. Not tested here.
-5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Tested end to end, including inside bwrap. It uses ACP v2.
+5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Tested end to end, including inside bwrap. It uses ACP v2. It reports context tokens as input tokens; output tokens are not separately reported.
 6. `antigravity` starts `agy acp`. Tested without bwrap. Inside bwrap it fails authentication because it needs the session bus.
 7. `command` starts a custom ACP server from a JSON array.
 
 The client tries ACP v1, then v2 when the server rejects the v1 initialize. That is protocol negotiation, not a per harness branch.
 
-Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
+Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Codex ACP v2 reports context tokens as input, so its output count is zero. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
 Every ACP answer is followed by `session/delete`, so the responder session is removed from the harness session store after it runs. Without bwrap, an OpenCode session can appear briefly in your normal list while the answer is being produced. The client ignores a delete failure for a harness that does not implement it.
 
@@ -262,7 +262,7 @@ There are 44 tests. The store tests cover asking, replying, unread state, long p
 Live checks.
 
 1. OpenCode ACP ran inside bwrap and answered a real mailbox question from the project folder. Its read tool could not see a secret in the real home.
-2. Codex ACP answered `OK` both plain and inside bwrap. It uses ACP v2, and the client fell back from v1.
+2. Codex ACP answered `OK` both plain and inside bwrap. It uses ACP v2, and the client fell back from v1. It reported 19726 input tokens plain and 17243 inside bwrap, with no separate output count.
 3. Antigravity ACP answered `OK` without bwrap. Inside bwrap it failed with `Authentication required`, because it needs the session bus.
 4. The ACP permission policy allows read, search and think, and denies execute, edit, delete, move, fetch and switch mode.
 5. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Their ACP launch commands come from their documentation.

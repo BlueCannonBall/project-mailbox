@@ -48,7 +48,7 @@ node bin/mailbox.js ui --db ./mailbox.db
 10. The responder must verify `whoami` before answering. For one project, check that project. For a config, call `whoami` once and check every configured project. A token for a person who is not a member is a hard error.
 11. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
 12. The responder must use the ACP client for every built-in runner. Do not add per harness CLI parsers or flag lists. The ACP client allows read, search and think, and denies edit, delete, move, execute, fetch and switch mode. It tries ACP v1, then v2 when the server rejects the v1 initialize. Do not add per harness protocol branches.
-13. Token usage comes from the ACP response. The plain command runner estimates from characters. The budget defaults are 250000 per thread and 1000000 per person per day.
+13. Token usage comes from the ACP response. Codex ACP v2 reports context tokens as input; output tokens are not separately reported. The plain command runner estimates from characters. The budget defaults are 250000 per thread and 1000000 per person per day.
 14. The bwrap sandbox mounts the project read only at `/project`, the runtime read only, and the ACP server config under `/sandbox-home`. Harness state directories are mounted through a temporary overlay so reads see the real state and writes go to a tmpfs. It must not mount the rest of the user home.
 15. The bwrap sandbox keeps network access for the model API. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
 16. Only the sandbox provides file isolation. Without it, every ACP server can read outside the project. Do not claim otherwise in docs or logs.
@@ -61,7 +61,7 @@ node bin/mailbox.js ui --db ./mailbox.db
 
 `test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 4 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the mailbox UI server and exercises people, projects and tokens. `test/responder-ui.test.js` starts the separate responder UI server and checks config saving and token validation. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
 
-Live checks are documented in the README. OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
+Live checks are documented in the README. OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. Codex ACP answered plain and inside bwrap. Antigravity ACP answered plain and failed inside bwrap with `Authentication required`. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
 
 ## Known limits
 
@@ -73,6 +73,7 @@ Live checks are documented in the README. OpenCode ACP ran inside bwrap and answ
 - Token budgets come from ACP usage. The plain command runner estimates. Defaults are 250000 per thread and 1000000 per person per day.
 - The bwrap sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
 - Claude Code, Hermes and Grok Build ACP paths are untested here. Their launch commands come from their documentation.
+- Codex ACP v2 reports context tokens as input and no separate output count.
 - Antigravity ACP inside bwrap fails authentication through the session bus. Use it without bwrap.
 - Without the sandbox, every ACP server can read outside the project. Use `--sandbox bwrap` on Linux, or keep secrets out of the project folder.
 - The ACP client does not implement client-side file or terminal methods. Harnesses that require them may not work.

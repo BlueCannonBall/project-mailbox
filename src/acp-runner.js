@@ -157,6 +157,43 @@ async function attemptV1({
   }
 }
 
+async function readV2Session(session, prompt) {
+  const promptPromise = session.prompt(prompt);
+  const messages = new Map();
+  let used = 0;
+
+  while (true) {
+    const message = await session.nextUpdate();
+    if (message.kind === 'stop') break;
+    const update = message.update;
+
+    if (
+      update.sessionUpdate === 'agent_message_chunk' &&
+      update.content?.type === 'text'
+    ) {
+      messages.set(
+        update.messageId,
+        (messages.get(update.messageId) ?? '') + update.content.text
+      );
+    } else if (update.sessionUpdate === 'agent_message') {
+      const text = (update.content ?? [])
+        .filter((item) => item.type === 'text')
+        .map((item) => item.text)
+        .join('');
+      messages.set(update.messageId, text);
+    } else if (update.sessionUpdate === 'usage_update') {
+      used = Math.max(used, Number(update.used) || 0);
+    }
+  }
+
+  const response = await promptPromise;
+  return {
+    text: [...messages.values()].join('').trim(),
+    used,
+    response,
+  };
+}
+
 async function attemptV2({
   command,
   args,
@@ -187,9 +224,7 @@ async function attemptV2({
         });
         const session = await ctx.buildSession(sessionCwd).start();
         promptStarted = true;
-        const promptPromise = session.prompt(prompt);
-        const text = await session.readTextUntilIdle();
-        const response = await promptPromise;
+        const { text, used, response } = await readV2Session(session, prompt);
 
         let sessionDeleted = false;
         try {
@@ -202,9 +237,12 @@ async function attemptV2({
         }
         session.dispose();
 
+        const usage = response.usage ?? {};
         return {
-          text: text.trim(),
-          ...usageOf(response),
+          text,
+          inputTokens: Number(usage.inputTokens) || used,
+          outputTokens:
+            (Number(usage.outputTokens) || 0) + (Number(usage.thoughtTokens) || 0),
           sessionDeleted,
         };
       }),
