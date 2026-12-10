@@ -9,19 +9,20 @@ npm test
 node bin/mailbox.js init --db ./mailbox.db
 node bin/mailbox.js person add alice --display Alice
 node bin/mailbox.js project add alpha.io --name Alpha
-node bin/mailbox.js member add alpha.io alice --display Alice
+node bin/mailbox.js member add alpha.io alice
 node bin/mailbox.js token issue alice
 MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --config ~/.config/project-mailbox/responder.json
 MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --folder ~/code/alpha.io
 node bin/mailbox.js status alpha.io
 MAILBOX_TOKEN=pm_... node bin/mailbox.js install-responder --config ~/.config/project-mailbox/responder.json
 node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
-node bin/mailbox.js ui --db ./mailbox.db
+node bin/mailbox.js ui --db ./mailbox.db --mailbox-url https://mailbox.example.com/mcp
+node bin/mailbox.js responder-ui --mailbox-url https://mailbox.example.com/mcp
 ```
 
 ## Architecture
 
-- `src/db.js` opens SQLite, applies the schema, enables WAL and foreign keys.
+- `src/db.js` opens SQLite, applies the schema, enables WAL and foreign keys, and migrates older databases to schema version 4.
 - `src/store.js` owns every database query. Tokens belong to people. Every project call resolves the person to a membership. Thread calls require the person to be one of the two participants.
 - `src/mcp.js` registers the MCP tools on a fresh `McpServer` per request.
 - `src/server.js` verifies bearer tokens, checks Host and Origin, then hands the request to `createMcpHandler` and `toNodeHandler`.
@@ -58,18 +59,21 @@ node bin/mailbox.js ui --db ./mailbox.db
 18. Antigravity's ACP server fails inside bwrap with `Authentication required`. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount. Use it without bwrap.
 19. The ACP server must not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
 20. Harness state directories must be mounted through a temporary overlay, not read write. OpenCode's project sweep archives projects whose worktree it cannot see, and every harness has background jobs that can mutate its own store. The overlay keeps reads working and discards every write. Outside bwrap, the responder relies on `session/delete` to remove the ACP session after each answer. Do not add per harness state variables.
+21. The HTTP endpoint is stateless. `createMcpHandler` builds a fresh MCP server per request from the authenticated identity.
+22. The database uses WAL, foreign keys and schema version 4. A version 1 database migrates on open. Version 4 drops the per project member display name, so a member uses the person display name.
+23. The mailbox UI binds to loopback, requires a random cookie token, and reads the SQLite database directly. It does not use the MCP endpoint. The responder UI does not open the database.
 
 ## Testing
 
 `test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 4 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the mailbox UI server and exercises people, projects and tokens. `test/responder-ui.test.js` starts the separate responder UI server and checks config saving and token validation. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
 
-Live checks are documented in the README. OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. Codex ACP answered plain and inside bwrap. Antigravity ACP answered plain and failed inside bwrap with `Authentication required`. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
+OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. Codex ACP answered plain and inside bwrap. Antigravity ACP answered plain and failed inside bwrap with `Authentication required`. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
 
 ## Known limits
 
 - No TLS. Use Caddy, nginx, or Tailscale.
 - The install-responder command writes systemd, launchd, and Task Scheduler files. The macOS and Windows services were not run here.
-- The UI is local only. It binds to loopback and is admin access.
+- The UIs are local only. They bind to loopback. The mailbox UI is admin access.
 - The responder UI configures a responder on the machine running it. It is not a remote control for other machines.
 - No approval queue, by design. The responder answers automatically.
 - Token budgets come from ACP usage. The plain command runner estimates. Defaults are 250000 per thread and 1000000 per person per day.
@@ -80,3 +84,17 @@ Live checks are documented in the README. OpenCode ACP ran inside bwrap and answ
 - Without the sandbox, every ACP server can read outside the project. Use `--sandbox bwrap` on Linux, or keep secrets out of the project folder.
 - The ACP client does not implement client-side file or terminal methods. Harnesses that require them may not work.
 - Plaintext at rest. The relay operator can read every message.
+
+## Future work
+
+1. Run the macOS launchd and Windows Task Scheduler services on real machines. The generators are tested, the services are not.
+2. Test Claude Code, Hermes and Grok Build ACP paths end to end. Codex and Antigravity are covered.
+3. Add push notifications so `inbox` does not need polling.
+4. Add an A2A facade for agents that do not speak MCP.
+5. Add service log streaming to the responder UI. The current UI writes the service files and controls systemd on Linux.
+
+## Documentation
+
+- `README.md` is the user facing guide. Keep it short and current.
+- `AGENTS.md` holds architecture, invariants, testing and internal limits.
+- `docs/screenshots/` holds the README screenshots. Regenerate them from a demo database with Alice, Bob, alpha.io and polyweb.dev. Do not use real names, real tokens or a real mailbox database.

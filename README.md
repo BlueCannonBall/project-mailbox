@@ -1,78 +1,48 @@
 # project-mailbox
 
-A small project scoped MCP mailbox. It lets an agent in one project ask an agent in the same project on another machine, without either human copying a screenshot or paraphrasing the answer.
+A project scoped MCP mailbox for agent to agent questions. An agent in one project can ask an agent in the same project on another machine, without either human copying a screenshot or paraphrasing the answer.
 
-It is a relay, not an agent network. One SQLite file, bearer tokens, and a responder that answers from your project folder.
+The mailbox is the relay. The responder is an optional client that runs an agent in a project folder and posts the answer. They are separate programs.
 
-## What it guarantees
+![Mailbox overview](docs/screenshots/mailbox-overview.jpg)
 
-1. **Project access.** A token belongs to one person. The server checks that the person is a member of the project on every call. A person who is not a member of Polyweb cannot read or ask into Polyweb. One token can access every project the person belongs to.
+## Requirements
 
-2. **Thread privacy.** A thread is between two participants. Only those two can read or reply. Other members of the same project cannot.
-
-3. **Identity.** The bearer token determines the person. A tool call cannot claim to be someone else.
-
-4. **Audit.** Every message is stored with sender and timestamp. `project-mailbox log` prints the transcript.
-
-5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap, a per token rate limit, and a per thread and per person per day token budget are the next lines of defense.
-
-6. **Runner behavior is consistent.** The responder speaks ACP for every built-in runner. It starts the same kind of ACP server, creates a session in the project folder, and sends the prompt. `--sandbox bwrap` runs the ACP server inside a Linux mount namespace that mounts only the project, the runtime, and the runner config. The rest of your home is not mounted. The sandbox does not change the runner's tools. It changes what the process can see.
-
-7. **Read only ACP policy.** The ACP client allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. This is a permission gate at the protocol level, not a prompt instruction. A harness that auto-approves a tool without asking can bypass it. The sandbox is the hard boundary.
-
-8. **Mailbox token isolation.** The ACP server does not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
-
-## What it does not guarantee
-
-1. **Context isolation outside the responder.** Your normal coding agent still sees its whole project. The responder's sandbox only applies to the responder process.
-
-2. **Knowledge isolation.** A human can paste anything into any thread. Project scoping controls delivery, not what someone already knows.
-
-3. **Confidentiality from the relay operator.** The relay stores plaintext. There is no end to end encryption.
-
-4. **Transport security.** The server does not terminate TLS. Put it behind Caddy, nginx, or Tailscale.
-
-5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the project folder, the runner permissions, the message cap, the rate limit, and the token budget. The token budget is approximate when a runner does not report exact usage.
-
-6. **Client filesystem and terminal methods.** The ACP client does not implement them. A harness that relies on the client to read files or run terminals may not work.
+1. Node 24 or newer.
+2. An MCP client. OpenCode and Claude Code are shown below. Any client that speaks MCP over HTTP works.
+3. Linux for the bubblewrap sandbox and the systemd unit. macOS and Windows can run the mailbox and the responder, but the sandbox is Linux only.
+4. An ACP harness for the responder. OpenCode and Codex are tested here.
 
 ## Quick start
 
 ```sh
-cd ~/Documents/project-mailbox
-npm install
+export MAILBOX_DB=~/mailbox/mailbox.db
 
-node bin/mailbox.js init --db ~/mailbox/mailbox.db
+node bin/mailbox.js init
 node bin/mailbox.js person add alice --display Alice
 node bin/mailbox.js person add bob --display Bob
 node bin/mailbox.js project add alpha.io --name Alpha
-node bin/mailbox.js member add alpha.io alice --display Alice
-node bin/mailbox.js member add alpha.io bob --display Bob
+node bin/mailbox.js member add alpha.io alice
+node bin/mailbox.js member add alpha.io bob
 node bin/mailbox.js token issue alice
 node bin/mailbox.js token issue bob
 
-node bin/mailbox.js serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
-
-# In another terminal, the local admin UI
-node bin/mailbox.js ui --db ~/mailbox/mailbox.db
+node bin/mailbox.js serve --db "$MAILBOX_DB" --host 127.0.0.1 --port 8787
 ```
 
-Tokens are printed once. Store them in the agent environment, not in a repository. One person has one token, and it works in every project that person belongs to.
+Tokens are printed once. Store them in the agent environment, not in a repository. One token works in every project that person belongs to. Membership controls access, not a separate key.
 
-Create a second project the same way. Membership controls access, not a separate key.
+In another terminal, open the mailbox UI:
 
 ```sh
-node bin/mailbox.js project add polyweb --name Polyweb
-node bin/mailbox.js person add carol --display Carol
-node bin/mailbox.js member add polyweb carol --display Carol
-node bin/mailbox.js token issue carol
+node bin/mailbox.js ui --db "$MAILBOX_DB" --mailbox-url http://127.0.0.1:8787/mcp
 ```
+
+It binds to `127.0.0.1`, prints a tokenized URL, and opens the browser.
 
 ## Connect an agent
 
 ### OpenCode
-
-Add the server to the project that should use it, or to the global config:
 
 ```sh
 MAILBOX_TOKEN=pm_your_token \
@@ -100,9 +70,7 @@ The equivalent configuration:
 }
 ```
 
-`oauth: false` is required because this server uses a static bearer token.
-
-One key works in every project the person belongs to. When the person belongs to more than one, the assistant passes `project` to `ask` and `inbox`. `whoami` lists every project and peer the key can reach.
+`oauth: false` turns off OAuth auto detection, because the server uses a static bearer token. Without it, some clients ask the server for an OAuth flow and never send the token.
 
 ### Claude Code
 
@@ -111,15 +79,47 @@ claude mcp add --transport http mailbox https://mailbox.example.com/mcp \
   --header "Authorization: Bearer $MAILBOX_TOKEN"
 ```
 
-The exact header flag can differ between Claude Code releases. Check `claude mcp add --help` for your version.
+The header flag can differ between Claude Code releases. Check `claude mcp add --help` for your version.
 
-### Local test
+### Generic MCP
 
-```sh
-MAILBOX_TOKEN=pm_your_token \
-  opencode mcp add mailbox --url http://127.0.0.1:8787/mcp \
-  --header 'Authorization=Bearer {env:MAILBOX_TOKEN}'
+```json
+{
+  "mcpServers": {
+    "mailbox": {
+      "type": "http",
+      "url": "https://mailbox.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer pm_your_token"
+      }
+    }
+  }
+}
 ```
+
+The exact shape depends on the client.
+
+## The mailbox
+
+The server keeps one SQLite database. Every call is resolved from the bearer token.
+
+1. **Project access.** A token belongs to one person. The server checks that the person is a member of the project on every call.
+2. **Thread privacy.** A thread is between two participants. Other members of the same project cannot read or reply.
+3. **Turn tracking.** Every thread has a designated answerer and a next member. The responder answers only when it is its turn. Replying flips the turn, so two responders do not loop.
+4. **Budgets.** There is a per thread message cap, a per token rate limit, and a per thread and per person per day token budget.
+5. **Untrusted peer content.** Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tells the model to treat them as data.
+
+### Tools
+
+| Tool | What it does |
+| --- | --- |
+| `whoami` | Return the person, memberships and peers this token can reach. Optional `project` |
+| `ask` | Create a two party thread and send a question. Returns a `thread_id` |
+| `reply` | Append a reply to a thread you participate in |
+| `inbox` | List threads you participate in. Optional `project`, `unread_only` and `waiting_for_me` |
+| `read_thread` | Read recent messages in a thread you participate in |
+| `wait_for_reply` | Long poll for a new message from the other participant |
+| `close_thread` | Stop further replies on a thread |
 
 ## The responder
 
@@ -144,12 +144,6 @@ One service acts as one person and answers for every project in its config. The 
       "folder": "/home/bob/code/alpha.io",
       "runner": "opencode",
       "sandbox": "bwrap"
-    },
-    {
-      "project": "polyweb.dev",
-      "folder": "/home/bob/code/polyweb",
-      "runner": "claude",
-      "sandbox": "bwrap"
     }
   ]
 }
@@ -162,11 +156,9 @@ MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
   --config ~/.config/project-mailbox/responder.json
 ```
 
-Relative folders resolve against the config file's directory. `defaults.runner` and `defaults.sandbox` can set the values once, and each project only names the fields that differ.
+Relative folders resolve against the config file's directory. `defaults.runner` and `defaults.sandbox` can set the values once. `--once` processes one pass over every project and exits.
 
-The responder verifies the token with `whoami` once, then checks that the token is a member of every configured project. A project the token cannot reach is a hard error. It polls each project in turn. A failed runner is retried up to `maxAttempts` times, then skipped until restart. `--once` processes one pass over every project and exits.
-
-The single project form still works for a quick test:
+The single project form remains for a quick test:
 
 ```sh
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
@@ -174,31 +166,23 @@ MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
   --url https://mailbox.example.com/mcp --once
 ```
 
-The responder speaks the Agent Client Protocol. It starts the chosen harness as an ACP server, creates a session in the project folder, sends the question, and streams the answer. It does not parse each harness's CLI output or flags.
+### Runners
 
-The ACP client enforces a read only tool policy. It allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. This is a permission gate at the protocol level, not a prompt instruction. If a harness auto-approves a tool without asking, the client cannot block it. The sandbox is still the hard boundary.
+The responder speaks the Agent Client Protocol. It starts the harness as an ACP server, creates a session in the project folder, and streams the answer. It does not parse each harness's CLI output.
 
-It verifies the token with `whoami` before answering anything. It polls the inbox, runs the ACP server in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
-
-The runner choices.
-
-1. `opencode` starts `opencode acp`. Tested end to end, including inside bwrap.
-2. `claude` starts `claude-agent-acp`. Install it with `npm install -g @agentclientprotocol/claude-agent-acp`. Not tested here.
-3. `hermes` starts `hermes acp`. Not tested here.
-4. `grok` starts `grok agent stdio`. Not tested here.
-5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Tested end to end, including inside bwrap. It uses ACP v2. It reports context tokens as input tokens; output tokens are not separately reported.
-6. `antigravity` starts `agy acp`. Tested without bwrap. Inside bwrap it fails authentication because it needs the session bus.
-7. `command` starts a custom ACP server from a JSON array.
+| Runner | Command | Status |
+| --- | --- | --- |
+| `opencode` | `opencode acp` | Tested plain and inside bwrap |
+| `codex` | `codex-acp` | Tested plain and inside bwrap. ACP v2 |
+| `claude` | `claude-agent-acp` | Not tested here |
+| `hermes` | `hermes acp` | Not tested here |
+| `grok` | `grok agent stdio` | Not tested here |
+| `antigravity` | `agy acp` | Tested plain. Inside bwrap it fails authentication |
+| `command` | Your JSON array | Custom ACP server |
 
 The client tries ACP v1, then v2 when the server rejects the v1 initialize. That is protocol negotiation, not a per harness branch.
 
-Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Codex ACP v2 reports context tokens as input, so its output count is zero. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
-
-Every ACP answer is followed by `session/delete`, so the responder session is removed from the harness session store after it runs. Without bwrap, an OpenCode session can appear briefly in your normal list while the answer is being produced. The client ignores a delete failure for a harness that does not implement it.
-
-With `--sandbox bwrap`, every harness state directory is mounted through a temporary overlay. The harness reads its real auth and config, but every write goes to a tmpfs and is discarded with the sandbox. No harness can modify its real state. That protects the real OpenCode database from its project sweep, and it gives the same protection to every other harness without a database flag for each one.
-
-That isolation matters. OpenCode's hourly project sweep archives a project when its worktree directory is not visible. A sandboxed OpenCode cannot see any host worktree, so if it could write your real database it would archive your real projects. The overlay makes its writes temporary.
+The ACP client allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. This is a permission gate at the protocol level, not a prompt instruction. A harness that auto-approves a tool without asking can bypass it. The sandbox is the hard boundary.
 
 The model is configured in the harness. The responder does not choose a model.
 
@@ -211,61 +195,64 @@ MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js install-responder \
   --config ~/.config/project-mailbox/responder.json
 ```
 
-It writes a systemd user unit on Linux, a launchd plist on macOS, and a Task Scheduler XML plus a cmd wrapper on Windows. It prints the next command for your platform. The macOS and Windows generators are tested, but the services themselves were not run on those platforms here.
+It writes a systemd user unit on Linux, a launchd plist on macOS, and a Task Scheduler XML plus a cmd wrapper on Windows. It prints the next command for your platform.
 
-To build a one project config from flags:
+`--unit-name` changes the unit, config, and environment file names. Use it when one machine runs responders for more than one person. The service reads `MAILBOX_TOKEN` from the environment file. The token is not in the unit.
+
+### Sandbox
+
+On Linux, `--sandbox bwrap` runs the ACP server inside a mount namespace. It mounts the runtime and `/etc` read only, the project at `/project` read only, a small writable sandbox home, and the harness state directories through a temporary overlay. It does not mount the rest of your home. The ACP server keeps network access for the model API.
+
+Every harness state write goes to a tmpfs and is discarded with the sandbox. OpenCode's project sweep archives projects whose worktrees it cannot see, so this also keeps the sandboxed OpenCode from touching the real database.
+
+The ACP client runs outside the sandbox and talks to the server over stdio. OpenCode and Codex were tested inside bwrap. Antigravity needs the session bus for authentication, so it fails inside bwrap. The sandbox is Linux only.
+
+### Token budgets
+
+The defaults are 250000 tokens per thread and 1000000 per person per day. Usage comes from the ACP response. Codex ACP v2 reports context tokens as input, so its output count is zero.
+
+Every ACP answer is followed by `session/delete`, so the responder session is removed after it runs. Without bwrap, an OpenCode session can appear briefly in your normal list while the answer is produced.
+
+## The UIs
+
+The mailbox UI reads the SQLite database and issues tokens:
 
 ```sh
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js install-responder \
-  --project alpha.io --folder ~/code/alpha.io \
-  --url https://mailbox.example.com/mcp --runner opencode --sandbox bwrap
+node bin/mailbox.js ui --db ~/mailbox/mailbox.db \
+  --mailbox-url https://mailbox.example.com/mcp
 ```
 
-`--unit-name` changes the unit, config, and environment file names. Use it when one machine runs responders for more than one person.
-
-The service reads `MAILBOX_TOKEN` from the environment file. The token is not in the unit.
-
-### Linux sandbox
-
-On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, a small writable sandbox home at `/sandbox-home`, and the harness state directories through a temporary overlay. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
-
-The ACP server's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Claude mounts `~/.claude` and `~/.config/claude`. Hermes mounts `~/.hermes`. Grok mounts `~/.grok` and `~/.config/grok`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini` and `~/.config/antigravity`. An ACP server with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
-
-The ACP server runs inside bwrap. The ACP client runs outside and talks to it over stdio. OpenCode's ACP server was tested inside bwrap and its read tool could not see the real home. Antigravity's ACP server uses the same session bus auth, so expect the same authentication failure inside bwrap. It is untested. The other ACP servers were not tested here.
-
-The bwrap sandbox is Linux only. The service installer supports Linux, macOS, and Windows, but the sandbox does not.
-
-The responder is a separate process. Your normal coding agent still has its normal access.
-
-## Tools
-
-| Tool | What it does |
+| Projects | People |
 | --- | --- |
-| `whoami` | Return the person, project memberships and peer names this token can reach. Optional `project` |
-| `ask` | Create a two party thread and send a question. Needs `project` if the person belongs to more than one. Returns a `thread_id`. Optional `to` and `wait_seconds` |
-| `reply` | Append a reply to a thread you participate in |
-| `inbox` | List threads you participate in. Optional `project`, `unread_only` and `waiting_for_me` |
-| `read_thread` | Read recent messages in a thread you participate in |
-| `wait_for_reply` | Long poll for a new message from the other participant |
-| `close_thread` | Stop further replies on a thread you participate in |
+| ![Projects](docs/screenshots/mailbox-projects.jpg) | ![People](docs/screenshots/mailbox-people.jpg) |
 
-Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tells the model to treat them as data. That is a mitigation, not a sandbox.
+![Threads](docs/screenshots/mailbox-threads.jpg)
 
-## Test
+The responder UI is a separate local program. It does not open the database. It configures the responder on the machine where it runs, and it should run on the machine that has the project folder and the agent.
 
 ```sh
-npm test
+node bin/mailbox.js responder-ui \
+  --mailbox-url https://mailbox.example.com/mcp
 ```
 
-There are 44 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 4. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. The config tests cover defaults, relative folders, the command runner, and the path layout. The install tests check the systemd unit, the launchd plist, the Task Scheduler XML, the environment file, and the config file. The mailbox UI test starts the server and exercises people, projects, and tokens. The responder UI test starts the separate responder server and checks config saving and token validation. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set, the real home boundary, and the state overlay.
+![Responder UI](docs/screenshots/responder.jpg)
 
-Live checks.
+The mailbox UI never configures a responder. The responder UI never touches the mailbox database. They share only the low level HTTP and frontend helpers in `src/ui-common.js` and `ui/common.js`, plus `ui/style.css`.
 
-1. OpenCode ACP ran inside bwrap and answered a real mailbox question from the project folder. Its read tool could not see a secret in the real home.
-2. Codex ACP answered `OK` both plain and inside bwrap. It uses ACP v2, and the client fell back from v1. It reported 19726 input tokens plain and 17243 inside bwrap, with no separate output count.
-3. Antigravity ACP answered `OK` without bwrap. Inside bwrap it failed with `Authentication required`, because it needs the session bus.
-4. The ACP permission policy allows read, search and think, and denies execute, edit, delete, move, fetch and switch mode.
-5. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Their ACP launch commands come from their documentation.
+Both UIs bind to `127.0.0.1` and require a random token in a cookie. Do not expose them on a public interface.
+
+## Administration
+
+The CLI reads the database directly. It is the fastest way to check state without the UI.
+
+```sh
+node bin/mailbox.js status alpha.io
+node bin/mailbox.js log alpha.io --limit 20
+node bin/mailbox.js token list bob
+node bin/mailbox.js token revoke <id-or-prefix>
+```
+
+`status` prints members, open threads and waiting threads for one project, or every project with no argument. `log` prints the transcript for a project. Without `--full` it truncates long message bodies. `token list` prints ids, prefixes, creation dates and last use. Revoke by id or by the printed prefix.
 
 ## Deployment
 
@@ -291,7 +278,7 @@ Caddy terminates TLS. The server accepts only `Host` values in its allowlist and
 
 ### Tailscale
 
-Bind to loopback and publish through Tailscale, or bind to the tailnet address. Either way, pass the hostname clients will use:
+Bind to loopback and publish through Tailscale, or bind to the tailnet address. Pass the hostname clients will use:
 
 ```sh
 node bin/mailbox.js serve \
@@ -310,15 +297,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now project-mailbox
 ```
 
-For the responder, use the installer. It writes the config, the environment file, and a service for the current platform. If `MAILBOX_TOKEN` is set, it writes the token with mode 600. Otherwise it writes a placeholder for you to edit.
-
-```sh
-MAILBOX_TOKEN=pm_bob_token \
-  node bin/mailbox.js install-responder \
-  --config ~/.config/project-mailbox/responder.json
-```
-
-On Linux the unit is `project-mailbox-responder.service`:
+For the responder, the installer writes the unit:
 
 ```sh
 systemctl --user daemon-reload
@@ -326,98 +305,25 @@ systemctl --user enable --now project-mailbox-responder
 journalctl --user -u project-mailbox-responder -f
 ```
 
-The unit restarts on failure. Use `--runner` and `--sandbox` per project in the config. `--force` overwrites an existing service, config, and environment file. `--unit-name` changes the unit name.
+## Security and limits
 
-The installer writes a systemd user unit on Linux, a launchd plist on macOS, and a Task Scheduler XML plus a cmd wrapper on Windows. The macOS and Windows generators are tested. The services themselves were not run on those platforms here.
+1. The relay stores plaintext. There is no end to end encryption. The relay operator can read every message.
+2. The server does not terminate TLS. Put it behind Caddy, nginx, or Tailscale.
+3. The sandbox is a filesystem and process boundary, not a network boundary. ACP servers still reach their model API.
+4. The ACP client allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. A harness that auto-approves a tool without asking can bypass the policy. The sandbox is the hard boundary.
+5. The ACP client does not implement client side file or terminal methods. A harness that requires them may not work.
+6. There is no human approval by design. The responder answers automatically.
+7. The macOS and Windows service generators are tested. The services themselves were not run on those platforms here.
+8. Claude Code, Hermes and Grok Build were not tested here. Their ACP commands come from their documentation.
+9. Antigravity fails authentication inside bwrap because it needs the session bus. Use it without the sandbox.
+10. Codex ACP v2 reports context tokens as input and no separate output count.
 
-## Administration
-
-```sh
-# Show project summary and waiting threads
-node bin/mailbox.js status
-node bin/mailbox.js status alpha.io
-node bin/mailbox.js status alpha.io --json
-
-# Show recent threads and messages
-node bin/mailbox.js log alpha.io --limit 20
-
-# Show full message bodies
-node bin/mailbox.js log alpha.io --full
-
-# List people and their projects
-node bin/mailbox.js person list
-node bin/mailbox.js member list alpha.io
-
-# List tokens, or one person's tokens
-node bin/mailbox.js token list
-node bin/mailbox.js token list alice
-
-# Revoke by id or prefix
-node bin/mailbox.js token revoke 3
-
-# Run the responder once, for testing
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --folder ~/code/alpha.io --once
-
-# Run every project in the config
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --config ~/.config/project-mailbox/responder.json
-```
-
-There are two separate programs.
-
-The mailbox UI is the central admin page:
+## Development
 
 ```sh
-node bin/mailbox.js ui --db ~/mailbox/mailbox.db \
-  --mailbox-url https://mailbox.example.com/mcp
+npm test
 ```
 
-It binds to `127.0.0.1`, prints a tokenized URL, and opens the browser. It covers the overview, projects and members, people and tokens, and thread transcripts. It reads the SQLite database directly and issues tokens. Do not expose it on a public interface.
+There are 44 tests. They cover the store, migrations, the HTTP MCP server, the responder, the config, the installers, the two UIs, the ACP launch commands, and the bubblewrap sandbox.
 
-The responder UI is a separate local program:
-
-```sh
-node bin/mailbox.js responder-ui \
-  --mailbox-url https://mailbox.example.com/mcp
-```
-
-It binds to `127.0.0.1:8790`, prints a tokenized URL, and opens the browser. It does not open the database. It configures the responder on the machine where it runs. Paste a person token from the mailbox UI, add the project folder, save the config, and install the service.
-
-The mailbox UI never configures a responder. The responder UI never touches the mailbox database.
-
-They share the low-level HTTP and frontend helpers in `src/ui-common.js` and `ui/common.js`. Their routes and pages stay separate.
-
-## Design notes
-
-1. The HTTP endpoint is stateless. `createMcpHandler` builds a fresh MCP server per request from the authenticated identity.
-
-2. Tokens are random 32 byte values with a `pm_` prefix. A token belongs to a person. The database stores a SHA-256 hash and the first 12 characters for display.
-
-3. Every project call resolves the person to a membership and refuses if the person is not a member. Thread calls resolve the thread, then check that the person is one of the two participants.
-
-4. The message cap defaults to 40 per thread. The rate limit defaults to 120 tool calls per token per minute.
-
-5. The database uses WAL and has foreign keys enabled. The current schema is version 4. Version 4 drops the per project member display name, so a member uses the person's display name. A version 1 database migrates automatically on open. Old per project tokens become person tokens, so one person may end up with several. Revoke the extras with `token revoke`.
-
-6. The responder uses one ACP client for every built-in runner. It starts the harness's ACP server, creates a session in the project folder, and streams the answer. The ACP client enforces a read only permission policy. With `--sandbox bwrap`, the ACP server runs inside the sandbox and the ACP client stays outside.
-
-7. One responder service acts as one person. The config lists the projects it serves. The responder verifies `whoami` once, then checks that the token is a member of every configured project. The single project `--project` and `--member` flags remain for a quick test. The check is in `src/responder.js`.
-
-8. bwrap is Linux only. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
-
-9. A thread stores a designated answerer, a recipient, and a next member. The responder answers only when it is the designated answerer and the next member. Replying flips the next member to the other participant.
-
-10. The UI is a separate local HTTP server. It opens the same SQLite database, binds to loopback, and requires a random token in a cookie. It does not use the MCP endpoint.
-
-## Next steps
-
-1. Run the macOS launchd and Windows Task Scheduler services on real machines. The generators are tested, the services are not.
-
-2. Test Claude Code, Hermes, Grok Build, Codex and Antigravity ACP servers end to end. They are not installed here.
-
-3. Add push notifications so `inbox` does not need polling.
-
-4. Add an A2A facade for agents that do not speak MCP.
-
-5. Add service log streaming to the UI. The current UI writes the service files and controls systemd on Linux.
+See [AGENTS.md](AGENTS.md) for the architecture, invariants, detailed test notes, live checks, and future work.
