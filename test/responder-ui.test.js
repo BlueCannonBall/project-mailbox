@@ -70,6 +70,10 @@ test('the responder UI saves config and requires a token to install', async () =
     assert.equal(app.status, 200);
     assert.match(await app.text(), /responder-form/);
 
+    const common = await fetch(`${base}/common.js`);
+    assert.equal(common.status, 200);
+    assert.match(await common.text(), /escapeHtml/);
+
     const redirect = await fetch(
       `${base}/?token=${encodeURIComponent(instance.token)}`,
       { redirect: 'manual' }

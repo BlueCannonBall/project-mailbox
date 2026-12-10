@@ -386,6 +386,8 @@ It binds to `127.0.0.1:8790`, prints a tokenized URL, and opens the browser. It 
 
 The mailbox UI never configures a responder. The responder UI never touches the mailbox database.
 
+They share the low-level HTTP and frontend helpers in `src/ui-common.js` and `ui/common.js`. Their routes and pages stay separate.
+
 ## Design notes
 
 1. The HTTP endpoint is stateless. `createMcpHandler` builds a fresh MCP server per request from the authenticated identity.

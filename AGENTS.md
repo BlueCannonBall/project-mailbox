@@ -32,6 +32,8 @@ node bin/mailbox.js ui --db ./mailbox.db
 - `src/install-responder.js` writes the systemd user unit, launchd plist, or Task Scheduler XML, plus the private env file and the config.
 - `src/ui-server.js` is the mailbox UI server. `ui/` is its browser frontend. It opens the database and never configures a responder.
 - `src/responder-ui-server.js` is the separate responder UI server. `responder-ui/` is its browser frontend. It does not open the database. It configures a responder on the machine running it, not a remote control.
+- `src/ui-common.js` is the shared local UI HTTP plumbing: JSON responses, static files, cookies, loopback binding and listen/close. Both UI servers use it.
+- `ui/common.js` is the shared frontend helper module: escaping, badges, toasts, fetch, page headers and theme toggle. Both UI frontends use it.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
 
 ## Invariants

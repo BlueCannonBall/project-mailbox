@@ -1,48 +1,6 @@
+import { api, badge, escapeHtml, initTheme, pageHead, showToast } from './common.js';
+
 const app = document.getElementById('app');
-const toastNode = document.getElementById('toast');
-let toastTimer;
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function badge(text, kind = '') {
-  return `<span class="badge ${kind}">${escapeHtml(text)}</span>`;
-}
-
-function showToast(message, kind = 'info') {
-  toastNode.textContent = message;
-  toastNode.className = `toast show ${kind}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastNode.className = 'toast';
-  }, 4000);
-}
-
-async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers ?? {}),
-    },
-  });
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!response.ok) {
-    throw new Error(data.error ?? `request failed ${response.status}`);
-  }
-  return data;
-}
-
-function pageHead(title, subtitle) {
-  return `<section class="page-head"><div><h1>${escapeHtml(title)}</h1><p class="muted">${escapeHtml(subtitle)}</p></div></section>`;
-}
 
 async function render() {
   const data = await api('/api/status');
@@ -63,51 +21,68 @@ async function render() {
       <strong>This is the responder program.</strong>
       The mailbox is a separate program on another machine. This page only configures the responder on this machine.
     </div>
-    <section class="card">
-      <div class="row between">
-        <div><h2>Service</h2><p class="muted">${escapeHtml(status.unitPath ?? '')}</p></div>
-        ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
-      </div>
-      <div class="row">
-        <button class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
-        <button class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
-        <button class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
-        <button class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
-      </div>
-      <pre id="action-output" class="output"></pre>
-      ${
-        status.installed && !status.active
-          ? `<pre class="output">systemctl --user daemon-reload
+    <form id="responder-form" class="form-page">
+      <section class="grid two top">
+        <article class="card">
+          <div class="row between">
+            <div>
+              <h2>Service</h2>
+              <p class="muted">${escapeHtml(status.unitPath ?? '')}</p>
+              <p class="muted">Config ${escapeHtml(data.configPath ?? '')}</p>
+              <p class="muted">Env ${escapeHtml(data.envPath ?? '')}</p>
+            </div>
+            ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
+          </div>
+          <div class="row">
+            <button type="button" class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
+            <button type="button" class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
+            <button type="button" class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
+            <button type="button" class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
+          </div>
+          <pre id="action-output" class="output"></pre>
+          ${
+            status.installed && !status.active
+              ? `<pre class="output">systemctl --user daemon-reload
 systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-responder')}</pre>`
-          : ''
-      }
-    </section>
-    <section class="card">
-      <form id="responder-form" class="stack">
-        <div class="grid two">
-          <label>Mailbox URL <input name="url" value="${escapeHtml(config.url)}" required></label>
-          <label>Person <input name="person" value="${escapeHtml(config.person ?? '')}" placeholder="bob"></label>
+              : ''
+          }
+        </article>
+        <article class="card">
+          <h2>Connection</h2>
+          <div class="stack">
+            <label>Mailbox URL <input name="url" value="${escapeHtml(config.url)}" required></label>
+            <label>Person <input name="person" value="${escapeHtml(config.person ?? '')}" placeholder="bob"></label>
+            <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off" required></label>
+            <p class="hint">Paste the person token. It is written to the env file.</p>
+          </div>
+        </article>
+      </section>
+      <section class="card">
+        <h2>Limits</h2>
+        <div class="stack">
+          <div class="grid three">
+            <label>Interval seconds <input name="intervalSeconds" type="number" min="1" value="${config.intervalSeconds}"></label>
+            <label>Timeout seconds <input name="timeoutSeconds" type="number" min="1" value="${config.timeoutSeconds}"></label>
+            <label>Max attempts <input name="maxAttempts" type="number" min="1" value="${config.maxAttempts}"></label>
+          </div>
+          <div class="grid two">
+            <label>Tokens per thread <input name="maxTokensPerThread" type="number" min="1" value="${config.maxTokensPerThread}"></label>
+            <label>Tokens per person per day <input name="maxTokensPerDay" type="number" min="1" value="${config.maxTokensPerDay}"></label>
+          </div>
         </div>
-        <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off" required></label>
-        <p class="muted">Paste the person token. It is written to the env file.</p>
-        <div class="grid three">
-          <label>Interval seconds <input name="intervalSeconds" type="number" min="1" value="${config.intervalSeconds}"></label>
-          <label>Timeout seconds <input name="timeoutSeconds" type="number" min="1" value="${config.timeoutSeconds}"></label>
-          <label>Max attempts <input name="maxAttempts" type="number" min="1" value="${config.maxAttempts}"></label>
+      </section>
+      <section class="card">
+        <div class="row between">
+          <h2>Projects</h2>
+          <button type="button" id="add-project-row" class="small">Add project</button>
         </div>
-        <div class="grid two">
-          <label>Tokens per thread <input name="maxTokensPerThread" type="number" min="1" value="${config.maxTokensPerThread}"></label>
-          <label>Tokens per person per day <input name="maxTokensPerDay" type="number" min="1" value="${config.maxTokensPerDay}"></label>
-        </div>
-        <h2>Projects</h2>
         <div id="project-rows" class="stack"></div>
-        <button type="button" id="add-project-row" class="small">Add project</button>
-        <div class="row">
-          <button class="primary" type="submit">Save config</button>
-          <button type="button" id="install-responder">Install service</button>
-        </div>
-      </form>
-    </section>
+      </section>
+      <div class="form-actions">
+        <button class="primary" type="submit">Save config</button>
+        <button type="button" id="install-responder">Install service</button>
+      </div>
+    </form>
     <section class="card" id="install-result"></section>
   `;
 
@@ -115,24 +90,31 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
 
   const addRow = (project = {}) => {
     const row = document.createElement('div');
-    row.className = 'project-row';
+    row.className = 'project-card';
     row.innerHTML = `
-      <label>Project <input name="project" value="${escapeHtml(project.project ?? '')}" placeholder="alpha.io" required></label>
-      <label>Folder <input name="folder" value="${escapeHtml(project.folder ?? '')}" placeholder="/home/me/code/alpha.io" required></label>
-      <label>Runner <select name="runner">${['opencode', 'claude', 'hermes', 'grok', 'codex', 'antigravity', 'command']
-        .map(
-          (runner) =>
-            `<option value="${runner}" ${project.runner === runner ? 'selected' : ''}>${runner}</option>`
-        )
-        .join('')}</select></label>
-      <label>Sandbox <select name="sandbox">${['none', 'bwrap']
-        .map(
-          (sandbox) =>
-            `<option value="${sandbox}" ${project.sandbox === sandbox ? 'selected' : ''}>${sandbox}</option>`
-        )
-        .join('')}</select></label>
+      <div class="row between">
+        <strong>Project</strong>
+        <button type="button" class="small danger remove-row">Remove</button>
+      </div>
+      <div class="grid two">
+        <label>Project <input name="project" value="${escapeHtml(project.project ?? '')}" placeholder="alpha.io" required></label>
+        <label>Folder <input name="folder" value="${escapeHtml(project.folder ?? '')}" placeholder="/home/me/code/alpha.io" required></label>
+      </div>
+      <div class="grid two">
+        <label>Runner <select name="runner">${['opencode', 'claude', 'hermes', 'grok', 'codex', 'antigravity', 'command']
+          .map(
+            (runner) =>
+              `<option value="${runner}" ${project.runner === runner ? 'selected' : ''}>${runner}</option>`
+          )
+          .join('')}</select></label>
+        <label>Sandbox <select name="sandbox">${['none', 'bwrap']
+          .map(
+            (sandbox) =>
+              `<option value="${sandbox}" ${project.sandbox === sandbox ? 'selected' : ''}>${sandbox}</option>`
+          )
+          .join('')}</select></label>
+      </div>
       <label class="command-field">Command JSON <input name="command" value="${escapeHtml(project.command ? JSON.stringify(project.command) : '')}" placeholder='["my-acp-server"]'></label>
-      <button type="button" class="small danger remove-row">Remove</button>
     `;
     rows.appendChild(row);
 
@@ -153,7 +135,7 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
 
   const readForm = () => {
     const form = new FormData(document.getElementById('responder-form'));
-    const projectRows = [...rows.querySelectorAll('.project-row')]
+    const projectRows = [...rows.querySelectorAll('.project-card')]
       .map((row) => {
         const runner = row.querySelector('[name=runner]').value;
         const command = row.querySelector('[name=command]').value.trim();
@@ -209,6 +191,7 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
         method: 'POST',
         body: JSON.stringify({ person: body.person, token }),
       });
+      await render();
       document.getElementById('install-result').innerHTML = `
         <h2>Installed</h2>
         <p><strong>Config</strong> <code>${escapeHtml(result.configPath)}</code></p>
@@ -218,7 +201,6 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
         <pre class="output">${escapeHtml(result.commands.join('\n'))}</pre>
       `;
       showToast('Service files written', 'ok');
-      await render();
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -239,27 +221,6 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
       }
     });
   }
-}
-
-function initTheme() {
-  const saved = localStorage.getItem('pm_theme');
-  if (saved) document.documentElement.dataset.theme = saved;
-  const button = document.getElementById('theme-toggle');
-  if (!button) return;
-  const update = () => {
-    const current = document.documentElement.dataset.theme;
-    button.textContent =
-      current === 'dark' ? 'Dark' : current === 'light' ? 'Light' : 'Auto';
-  };
-  update();
-  button.addEventListener('click', () => {
-    const current = document.documentElement.dataset.theme;
-    const next = current === 'light' ? 'dark' : current === 'dark' ? '' : 'light';
-    if (next) document.documentElement.dataset.theme = next;
-    else delete document.documentElement.dataset.theme;
-    localStorage.setItem('pm_theme', next);
-    update();
-  });
 }
 
 initTheme();

@@ -1,7 +1,5 @@
-import { createServer as createHttpServer } from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { installResponder } from './install-responder.js';
 import {
@@ -10,93 +8,30 @@ import {
   responderPaths,
   writeResponderConfig,
 } from './config.js';
+import { readJson, sendJson, startLocalUiServer } from './ui-common.js';
 
 const UI_DIR = join(import.meta.dirname, '..', 'responder-ui');
-const STYLE_PATH = join(import.meta.dirname, '..', 'ui', 'style.css');
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+const STYLE_DIR = join(import.meta.dirname, '..', 'ui');
 
-function sendJson(res, statusCode, body) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(JSON.stringify(body));
-}
-
-function sendText(res, statusCode, body, type = 'text/plain; charset=utf-8') {
-  res.writeHead(statusCode, {
-    'Content-Type': type,
-    'Cache-Control': 'no-store',
-  });
-  res.end(body);
-}
-
-function serveFile(res, path, type) {
-  if (!existsSync(path)) {
-    sendText(res, 404, 'not found');
-    return;
-  }
-  res.writeHead(200, {
-    'Content-Type': type,
-    'Cache-Control': 'no-store',
-  });
-  res.end(readFileSync(path));
-}
-
-function readBody(req, limit = 1_000_000) {
-  return new Promise((resolveBody, reject) => {
-    let body = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > limit) {
-        reject(new Error('request body too large'));
-        req.destroy();
-      }
-    });
-    req.on('end', () => resolveBody(body));
-    req.on('error', reject);
-  });
-}
-
-async function readJson(req) {
-  const body = await readBody(req);
-  if (!body.trim()) return {};
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error('request body must be valid JSON');
-  }
-}
-
-function parseCookies(header) {
-  const cookies = {};
-  for (const part of String(header ?? '').split(';')) {
-    const index = part.indexOf('=');
-    if (index === -1) continue;
-    const name = part.slice(0, index).trim();
-    const value = part.slice(index + 1).trim();
-    if (name) cookies[name] = decodeURIComponent(value);
-  }
-  return cookies;
-}
-
-function openBrowser(url) {
-  const command =
-    process.platform === 'darwin'
-      ? 'open'
-      : process.platform === 'win32'
-        ? 'cmd'
-        : 'xdg-open';
-  const args =
-    process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-  try {
-    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
-    child.unref();
-  } catch {
-    // The URL is printed. Opening the browser is a convenience.
-  }
-}
+const STATIC_FILES = {
+  '/': {
+    file: join(UI_DIR, 'index.html'),
+    type: 'text/html; charset=utf-8',
+    auth: true,
+  },
+  '/app.js': {
+    file: join(UI_DIR, 'app.js'),
+    type: 'text/javascript; charset=utf-8',
+  },
+  '/common.js': {
+    file: join(STYLE_DIR, 'common.js'),
+    type: 'text/javascript; charset=utf-8',
+  },
+  '/style.css': {
+    file: join(STYLE_DIR, 'style.css'),
+    type: 'text/css; charset=utf-8',
+  },
+};
 
 function serviceAction({ action, unitName }) {
   if (process.platform !== 'linux') {
@@ -130,11 +65,6 @@ export async function startResponderUiServer({
   quiet = false,
   mailboxUrl,
 } = {}) {
-  if (!LOOPBACK.has(host)) {
-    throw new Error('the responder UI only binds to a loopback address');
-  }
-
-  const uiToken = token ?? randomBytes(24).toString('base64url');
   const finalConfigPath = resolve(configPath ?? responderPaths().configPath);
 
   const status = () => {
@@ -155,13 +85,6 @@ export async function startResponderUiServer({
       unitName: paths.unitName,
       unitPath: paths.unitPath,
     };
-  };
-
-  const authorized = (req) => {
-    const header = req.headers['x-ui-token'];
-    if (typeof header === 'string' && header === uiToken) return true;
-    const cookie = parseCookies(req.headers.cookie ?? '');
-    return cookie.pm_responder_ui === uiToken;
   };
 
   const handleApi = async (req, res, path) => {
@@ -235,105 +158,17 @@ export async function startResponderUiServer({
     sendJson(res, 404, { error: 'not found' });
   };
 
-  const server = createHttpServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    const path = url.pathname;
-
-    try {
-      if (path === '/' && url.searchParams.get('token') === uiToken) {
-        res.writeHead(302, {
-          'Set-Cookie': `pm_responder_ui=${encodeURIComponent(uiToken)}; HttpOnly; SameSite=Strict; Path=/`,
-          Location: '/',
-        });
-        res.end();
-        return;
-      }
-
-      if (path === '/health') {
-        sendJson(res, 200, { ok: true, service: 'project-mailbox-responder-ui' });
-        return;
-      }
-
-      if (path.startsWith('/api/')) {
-        if (!authorized(req)) {
-          sendJson(res, 401, { error: 'unauthorized' });
-          return;
-        }
-        await handleApi(req, res, path);
-        return;
-      }
-
-      if (path === '/' || path === '/index.html') {
-        if (!authorized(req)) {
-          sendText(
-            res,
-            401,
-            '<!doctype html><meta charset="utf-8"><title>project-mailbox responder</title><p>Open the URL printed by <code>project-mailbox responder-ui</code>.</p>',
-            'text/html; charset=utf-8'
-          );
-          return;
-        }
-        serveFile(res, join(UI_DIR, 'index.html'), 'text/html; charset=utf-8');
-        return;
-      }
-
-      if (path === '/app.js') {
-        serveFile(res, join(UI_DIR, 'app.js'), 'text/javascript; charset=utf-8');
-        return;
-      }
-
-      if (path === '/style.css') {
-        serveFile(res, STYLE_PATH, 'text/css; charset=utf-8');
-        return;
-      }
-
-      sendText(res, 404, 'not found');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (res.headersSent) {
-        res.end();
-        return;
-      }
-      sendJson(res, 400, { error: message });
-    }
+  const instance = await startLocalUiServer({
+    host,
+    port,
+    token,
+    open,
+    quiet,
+    service: 'project-mailbox-responder-ui',
+    cookieName: 'pm_responder_ui',
+    staticFiles: STATIC_FILES,
+    handler: handleApi,
   });
 
-  await new Promise((resolveListen, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, () => {
-      server.off('error', reject);
-      resolveListen();
-    });
-  });
-
-  const address = server.address();
-  const actualPort = typeof address === 'object' && address ? address.port : port;
-  const displayHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
-  const baseUrl = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${actualPort}`;
-  const url = `${baseUrl}/?token=${encodeURIComponent(uiToken)}`;
-
-  if (open) openBrowser(url);
-  if (!quiet) {
-    console.error(
-      JSON.stringify({
-        time: new Date().toISOString(),
-        event: 'responder_ui_started',
-        url: baseUrl,
-      })
-    );
-  }
-
-  return {
-    server,
-    port: actualPort,
-    url,
-    token: uiToken,
-    configPath: finalConfigPath,
-    async close() {
-      await new Promise((resolveClose) => {
-        server.close(() => resolveClose());
-        server.closeAllConnections?.();
-      });
-    },
-  };
+  return { ...instance, configPath: finalConfigPath };
 }
