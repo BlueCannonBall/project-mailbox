@@ -286,8 +286,16 @@ code {
   padding: 12px;
 }
 
-.copy-row { display: flex; gap: 8px; margin-top: 10px; }
-.copy-row input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.copy-row { align-items: center; display: flex; gap: 8px; margin-top: 10px; }
+.copy-row code {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 8px 12px;
+  word-break: break-all;
+}
 
 .threads { align-items: start; }
 .thread-list { display: grid; gap: 6px; }

@@ -36,7 +36,7 @@ async function renderOverview() {
       <article class="card stat"><span>Open threads</span><strong>${open}</strong></article>
       <article class="card stat"><span>Waiting for an answer</span><strong>${waiting}</strong></article>
     </section>
-    <section class="grid two">
+    <section class="grid two top">
       <article class="card">
         <h2>Setup</h2>
         <div class="checklist">
@@ -51,7 +51,7 @@ async function renderOverview() {
         ${
           appState.mailboxUrl
             ? `<p class="muted">Give this URL to your agent.</p>
-               <div class="copy-row"><input readonly value="${escapeHtml(appState.mailboxUrl)}"><button class="small" data-copy-url>Copy</button></div>`
+               <div class="copy-row"><code>${escapeHtml(appState.mailboxUrl)}</code><button class="small" data-copy-url>Copy</button></div>`
             : '<p class="muted">No public URL is configured. Start the UI with <code>--mailbox-url</code>.</p>'
         }
         <h3>Separate programs</h3>
@@ -94,11 +94,11 @@ async function renderProjects() {
 
   app.innerHTML = `
     ${pageHead('Projects', 'A project is a mailbox namespace with its own members.')}
-    <section class="grid two">
+    <section class="grid two top">
       <article class="card">
         <h2>Add project</h2>
         <form id="project-form" class="stack">
-          <label>Project ID <input name="slug" placeholder="alpha.io" required pattern="[a-z0-9][a-z0-9._-]*"></label>
+          <label>Project ID <input name="slug" placeholder="alpha.io" required pattern="[a-z0-9][a-z0-9._\\-]*"></label>
           <label>Display name <input name="name" placeholder="Alpha"></label>
           <button class="primary" type="submit">Add project</button>
         </form>
@@ -176,7 +176,7 @@ async function renderProjects() {
     try {
       await api('/api/projects', {
         method: 'POST',
-        body: JSON.stringify({ slug: form.get('slug'), name: form.get('name') }),
+        body: JSON.stringify({ slug: form.get('slug'), name: form.get('name') || undefined }),
       });
       showToast('Project added', 'ok');
       await renderProjects();
@@ -247,11 +247,11 @@ async function renderPeople() {
 
   app.innerHTML = `
     ${pageHead('People', 'A person owns a token. One token works in every project the person joins.')}
-    <section class="grid two">
+    <section class="grid two top">
       <article class="card">
         <h2>Add person</h2>
         <form id="person-form" class="stack">
-          <label>Username <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._-]*"></label>
+          <label>Username <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._\\-]*"></label>
           <label>Display name <input name="displayName" placeholder="Alice"></label>
           <button class="primary" type="submit">Add person</button>
         </form>
@@ -319,10 +319,11 @@ async function renderPeople() {
           method: 'POST',
           body: JSON.stringify({ person: form.get('person') }),
         });
+        await renderPeople();
         document.getElementById('token-reveal').innerHTML = `
           <div class="notice">
             <p><strong>Copy this token now.</strong> It is not shown again.</p>
-            <div class="copy-row"><input readonly value="${escapeHtml(data.token.token)}"><button class="small" data-copy>Copy</button></div>
+            <div class="copy-row"><code>${escapeHtml(data.token.token)}</code><button class="small" data-copy>Copy</button></div>
           </div>`;
         document.querySelector('[data-copy]').addEventListener('click', async () => {
           await navigator.clipboard.writeText(data.token.token);

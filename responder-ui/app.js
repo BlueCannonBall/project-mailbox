@@ -52,7 +52,7 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
           <div class="stack">
             <label>Mailbox URL <input name="url" value="${escapeHtml(config.url)}" required></label>
             <label>Person <input name="person" value="${escapeHtml(config.person ?? '')}" placeholder="bob"></label>
-            <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off" required></label>
+            <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off"></label>
             <p class="hint">Paste the person token. It is written to the env file.</p>
           </div>
         </article>
@@ -213,9 +213,13 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
           method: 'POST',
           body: JSON.stringify({ action: button.dataset.action }),
         });
-        document.getElementById('action-output').textContent = result.ok
-          ? result.stdout || 'ok'
-          : result.error || result.stderr || 'failed';
+        await render();
+        const output = document.getElementById('action-output');
+        if (output) {
+          output.textContent = result.ok
+            ? result.stdout || 'ok'
+            : result.error || result.stderr || 'failed';
+        }
       } catch (error) {
         showToast(error.message, 'error');
       }
