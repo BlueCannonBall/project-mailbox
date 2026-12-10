@@ -201,7 +201,10 @@ async function answerThread({
     });
     if (!spend.isError && spend.structuredContent) {
       const threadTokens = spend.structuredContent.thread?.tokens ?? 0;
-      const dayTokens = spend.structuredContent.day?.tokens ?? 0;
+      const dayTokens =
+        spend.structuredContent.person_day?.tokens ??
+        spend.structuredContent.day?.tokens ??
+        0;
       if (threadTokens >= maxTokensPerThread || dayTokens >= maxTokensPerDay) {
         attempts.set(attemptKey, maxAttempts);
         log(logger, 'budget_exhausted', {
@@ -331,6 +334,80 @@ async function answerThread({
   return answered;
 }
 
+function resolveProjectFolder(folder) {
+  const absolute = resolve(folder);
+  let real;
+  try {
+    real = realpathSync(absolute);
+  } catch {
+    throw new MailboxError(`project folder does not exist: ${folder}`, 'INVALID');
+  }
+  if (!statSync(real).isDirectory()) {
+    throw new MailboxError(`project folder is not a directory: ${folder}`, 'INVALID');
+  }
+  return real;
+}
+
+function prepareSandboxHomes(entries, home) {
+  const homes = new Map();
+  for (const entry of entries) {
+    if (entry.sandbox !== 'bwrap' || homes.has(entry.runner)) continue;
+    homes.set(entry.runner, prepareSandboxHome({ runner: entry.runner, home }));
+  }
+  return homes;
+}
+
+function assertSandboxAvailable(entries) {
+  if (entries.some((entry) => entry.sandbox === 'bwrap')) assertBwrapAvailable();
+}
+
+async function runEntries({
+  client,
+  entries,
+  sandboxHomes,
+  intervalMs,
+  timeoutMs,
+  maxAnswers,
+  maxAttempts,
+  maxTokensPerThread,
+  maxTokensPerDay,
+  once,
+  logger,
+}) {
+  let total = 0;
+  const attempts = new Map();
+
+  while (true) {
+    for (const entry of entries) {
+      const sandboxHome =
+        entry.sandbox === 'bwrap' ? sandboxHomes.get(entry.runner) : null;
+      const count = await answerThread({
+        client,
+        folder: entry.folder,
+        sandboxProject: entry.sandbox === 'bwrap' ? '/project' : entry.folder,
+        sandbox: entry.sandbox,
+        sandboxHome,
+        project: entry.project,
+        member: entry.member,
+        runner: entry.runner,
+        command: entry.command,
+        timeoutMs,
+        maxAttempts,
+        maxTokensPerThread,
+        maxTokensPerDay,
+        attempts,
+        logger,
+      });
+      total += count;
+      if (total >= maxAnswers) break;
+    }
+    if (once || total >= maxAnswers) break;
+    await sleep(intervalMs);
+  }
+
+  return total;
+}
+
 export async function runResponder({
   url,
   token,
@@ -356,15 +433,20 @@ export async function runResponder({
   if (!['none', 'bwrap'].includes(sandbox)) {
     throw new MailboxError(`unknown sandbox ${sandbox}`, 'INVALID');
   }
-  if (sandbox === 'bwrap') assertBwrapAvailable();
 
-  const sandboxed = sandbox === 'bwrap';
-  const projectFolder = realpathSync(resolve(folder));
-  if (!statSync(projectFolder).isDirectory()) {
-    throw new MailboxError(`project folder is not a directory: ${folder}`, 'INVALID');
-  }
-  const sandboxHome = sandboxed ? prepareSandboxHome({ runner, home }) : null;
-  const sandboxProject = sandboxed ? '/project' : projectFolder;
+  const projectFolder = resolveProjectFolder(folder);
+  const entries = [
+    {
+      project,
+      folder: projectFolder,
+      member: null,
+      runner,
+      sandbox,
+      command,
+    },
+  ];
+  assertSandboxAvailable(entries);
+  const sandboxHomes = prepareSandboxHomes(entries, home);
 
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
@@ -377,10 +459,7 @@ export async function runResponder({
       await client.callTool({ name: 'whoami', arguments: { project } })
     ).structuredContent;
     if (!identity || identity.project !== project || !identity.member) {
-      throw new MailboxError(
-        `token cannot access project ${project}`,
-        'DENIED'
-      );
+      throw new MailboxError(`token cannot access project ${project}`, 'DENIED');
     }
     if (member && identity.member !== member) {
       throw new MailboxError(
@@ -388,6 +467,7 @@ export async function runResponder({
         'DENIED'
       );
     }
+    entries[0].member = identity.member;
 
     log(logger, 'responder_started', {
       project,
@@ -398,32 +478,115 @@ export async function runResponder({
       interval_seconds: Math.round(intervalMs / 1000),
     });
 
-    let total = 0;
-    const attempts = new Map();
-    while (true) {
-      const count = await answerThread({
-        client,
-        folder: projectFolder,
-        sandboxProject,
-        sandbox,
-        sandboxHome,
-        project,
-        member: identity.member,
-        runner,
-        command,
-        timeoutMs,
-        maxAttempts,
-        maxTokensPerThread,
-        maxTokensPerDay,
-        attempts,
-        logger,
-      });
-      total += count;
-      if (once || total >= maxAnswers) break;
-      await sleep(intervalMs);
-    }
+    await runEntries({
+      client,
+      entries,
+      sandboxHomes,
+      intervalMs,
+      timeoutMs,
+      maxAnswers,
+      maxAttempts,
+      maxTokensPerThread,
+      maxTokensPerDay,
+      once,
+      logger,
+    });
   } finally {
-    sandboxHome?.cleanup();
+    for (const sandboxHome of sandboxHomes.values()) sandboxHome.cleanup();
+    await client.close();
+  }
+}
+
+export async function runConfiguredResponder({
+  config,
+  token,
+  home,
+  intervalMs,
+  timeoutMs,
+  maxAnswers = Infinity,
+  maxAttempts,
+  maxTokensPerThread,
+  maxTokensPerDay,
+  once = false,
+  logger = console,
+}) {
+  if (!token) throw new MailboxError('MAILBOX_TOKEN is required', 'INVALID');
+  if (!config || !Array.isArray(config.projects) || config.projects.length === 0) {
+    throw new MailboxError('config needs at least one project', 'INVALID');
+  }
+
+  const entries = config.projects.map((entry) => ({
+    project: entry.project,
+    folder: resolveProjectFolder(entry.folder),
+    member: null,
+    runner: entry.runner,
+    sandbox: entry.sandbox,
+    command: entry.command,
+  }));
+  assertSandboxAvailable(entries);
+  const sandboxHomes = prepareSandboxHomes(entries, home);
+  const effectiveIntervalMs = intervalMs ?? config.intervalSeconds * 1000;
+  const effectiveTimeoutMs = timeoutMs ?? config.timeoutSeconds * 1000;
+  const effectiveMaxAttempts = maxAttempts ?? config.maxAttempts;
+  const effectiveMaxTokensPerThread =
+    maxTokensPerThread ?? config.maxTokensPerThread;
+  const effectiveMaxTokensPerDay = maxTokensPerDay ?? config.maxTokensPerDay;
+
+  const transport = new StreamableHTTPClientTransport(new URL(config.url), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const client = new Client({ name: 'project-mailbox-responder', version: '0.2.0' });
+
+  try {
+    await client.connect(transport);
+    const identity = (
+      await client.callTool({ name: 'whoami', arguments: {} })
+    ).structuredContent;
+    if (!identity || !Array.isArray(identity.projects)) {
+      throw new MailboxError('token did not return a mailbox identity', 'DENIED');
+    }
+    if (config.person && identity.person !== config.person) {
+      throw new MailboxError(
+        `token acts as ${identity.person}, not ${config.person}`,
+        'DENIED'
+      );
+    }
+
+    const memberships = new Map(
+      identity.projects.map((item) => [item.project, item])
+    );
+    for (const entry of entries) {
+      const membership = memberships.get(entry.project);
+      if (!membership) {
+        throw new MailboxError(
+          `token cannot access project ${entry.project}`,
+          'DENIED'
+        );
+      }
+      entry.member = membership.member;
+    }
+
+    log(logger, 'responder_started', {
+      person: identity.person,
+      projects: entries.map((entry) => entry.project),
+      interval_seconds: Math.round(effectiveIntervalMs / 1000),
+    });
+
+    await runEntries({
+      client,
+      entries,
+      sandboxHomes,
+      intervalMs: effectiveIntervalMs,
+      timeoutMs: effectiveTimeoutMs,
+      maxAnswers,
+      maxAttempts: effectiveMaxAttempts,
+      maxTokensPerThread: effectiveMaxTokensPerThread,
+      maxTokensPerDay: effectiveMaxTokensPerDay,
+      once,
+      logger,
+    });
+  } finally {
+    for (const sandboxHome of sandboxHomes.values()) sandboxHome.cleanup();
     await client.close();
   }
 }

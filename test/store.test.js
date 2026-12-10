@@ -298,6 +298,13 @@ test('usage records tokens and reports thread, day and total', async () => {
     assert.equal(bobUsage.day.tokens, 150);
     assert.equal(bobUsage.total.tokens, 150);
     assert.equal(bobUsage.total.answers, 1);
+    assert.equal(bobUsage.person_day.tokens, 150);
+
+    const bobAll = usage(ctx.db, ctx.bob);
+    assert.equal(bobAll.person, 'bob');
+    assert.equal(bobAll.day.tokens, 150);
+    assert.equal(bobAll.projects.length, 1);
+    assert.equal(bobAll.projects[0].project, 'alpha.io');
 
     const aliceUsage = usage(ctx.db, ctx.alice, {
       project: 'alpha.io',

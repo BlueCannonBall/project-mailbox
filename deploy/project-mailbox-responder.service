@@ -7,14 +7,11 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/Documents/project-mailbox
 EnvironmentFile=%h/.config/project-mailbox/responder.env
-ExecStart=/usr/bin/node %h/Documents/project-mailbox/bin/mailbox.js respond --project alpha.io --member bob --folder %h/code/alpha.io --url https://mailbox.example.com/mcp --runner opencode --sandbox bwrap --interval 10
+ExecStart=/usr/bin/node %h/Documents/project-mailbox/bin/mailbox.js respond --config %h/.config/project-mailbox/responder.json
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/share/opencode %h/.local/state/opencode %h/.cache/opencode
 Environment=NODE_ENV=production
 
 [Install]

@@ -52,6 +52,9 @@ node bin/mailbox.js token issue alice
 node bin/mailbox.js token issue bob
 
 node bin/mailbox.js serve --db ~/mailbox/mailbox.db --host 127.0.0.1 --port 8787
+
+# In another terminal, the local admin UI
+node bin/mailbox.js ui --db ~/mailbox/mailbox.db
 ```
 
 Tokens are printed once. Store them in the agent environment, not in a repository. One person has one token, and it works in every project that person belongs to.
@@ -122,25 +125,54 @@ MAILBOX_TOKEN=pm_your_token \
 
 The responder is the answering side. It polls the inbox and runs the project's agent automatically. Without it, a human has to drive the agent, which is the relay this project exists to remove.
 
-The responder reads your real project folder. You do not need a copy. Start it with the folder that contains the project you want it to answer from:
+One service acts as one person and answers for every project in its config. The token belongs to the person, and the person can be a member of many projects. The config maps each project to a folder and a runner.
 
-```sh
-MAILBOX_TOKEN=pm_bob_token \
-  node bin/mailbox.js respond \
-  --project alpha.io \
-  --folder ~/code/alpha.io \
-  --url https://mailbox.example.com/mcp \
-  --runner opencode \
-  --interval 10
+`~/.config/project-mailbox/responder.json`:
+
+```json
+{
+  "url": "https://mailbox.example.com/mcp",
+  "person": "bob",
+  "intervalSeconds": 10,
+  "timeoutSeconds": 180,
+  "maxAttempts": 3,
+  "maxTokensPerThread": 250000,
+  "maxTokensPerDay": 1000000,
+  "projects": [
+    {
+      "project": "alpha.io",
+      "folder": "/home/bob/code/alpha.io",
+      "runner": "opencode",
+      "sandbox": "bwrap"
+    },
+    {
+      "project": "polyweb.dev",
+      "folder": "/home/bob/code/polyweb",
+      "runner": "claude",
+      "sandbox": "bwrap"
+    }
+  ]
+}
 ```
 
-The three inputs are separate.
+Start it:
 
-1. `--project alpha.io` selects the mailbox.
-2. The key says which person is answering.
-3. `--folder ~/code/alpha.io` is the project folder the responder may read. It does not have to match the project name.
+```sh
+MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
+  --config ~/.config/project-mailbox/responder.json
+```
 
-`--member bob` is optional. If you pass it, the responder checks that the key acts as Bob in that project and refuses otherwise.
+Relative folders resolve against the config file's directory. `defaults.runner` and `defaults.sandbox` can set the values once, and each project only names the fields that differ.
+
+The responder verifies the token with `whoami` once, then checks that the token is a member of every configured project. A project the token cannot reach is a hard error. It polls each project in turn. A failed runner is retried up to `maxAttempts` times, then skipped until restart. `--once` processes one pass over every project and exits.
+
+The single project form still works for a quick test:
+
+```sh
+MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
+  --project alpha.io --folder ~/code/alpha.io \
+  --url https://mailbox.example.com/mcp --once
+```
 
 The responder speaks the Agent Client Protocol. It starts the chosen harness as an ACP server, creates a session in the project folder, sends the question, and streams the answer. It does not parse each harness's CLI output or flags.
 
@@ -168,6 +200,29 @@ That isolation matters. OpenCode's hourly project sweep archives a project when 
 
 The model is configured in the harness. The responder does not choose a model.
 
+### Install the service
+
+`install-responder` writes the config, the environment file, and a user service for the current platform.
+
+```sh
+MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js install-responder \
+  --config ~/.config/project-mailbox/responder.json
+```
+
+It writes a systemd user unit on Linux, a launchd plist on macOS, and a Task Scheduler XML plus a cmd wrapper on Windows. It prints the next command for your platform. The macOS and Windows generators are tested, but the services themselves were not run on those platforms here.
+
+To build a one project config from flags:
+
+```sh
+MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js install-responder \
+  --project alpha.io --folder ~/code/alpha.io \
+  --url https://mailbox.example.com/mcp --runner opencode --sandbox bwrap
+```
+
+`--unit-name` changes the unit, config, and environment file names. Use it when one machine runs responders for more than one person.
+
+The service reads `MAILBOX_TOKEN` from the environment file. The token is not in the unit.
+
 ### Linux sandbox
 
 On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, a small writable sandbox home at `/sandbox-home`, and the harness state directories through a temporary overlay. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
@@ -176,7 +231,7 @@ The ACP server's own config and auth folders are mounted under `/sandbox-home`, 
 
 The ACP server runs inside bwrap. The ACP client runs outside and talks to it over stdio. OpenCode's ACP server was tested inside bwrap and its read tool could not see the real home. Antigravity's ACP server uses the same session bus auth, so expect the same authentication failure inside bwrap. It is untested. The other ACP servers were not tested here.
 
-The sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
+The bwrap sandbox is Linux only. The service installer supports Linux, macOS, and Windows, but the sandbox does not.
 
 The responder is a separate process. Your normal coding agent still has its normal access.
 
@@ -200,7 +255,7 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-There are 28 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set and the real home boundary.
+There are 43 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. The config tests cover defaults, relative folders, the command runner, and the path layout. The install tests check the systemd unit, the launchd plist, the Task Scheduler XML, the environment file, and the config file. The UI test starts the local server and exercises people, projects, tokens, and the responder config. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set, the real home boundary, and the state overlay.
 
 Live checks.
 
@@ -252,25 +307,25 @@ systemctl --user daemon-reload
 systemctl --user enable --now project-mailbox
 ```
 
-For the responder, use the installer. It writes the systemd unit and a private environment file. If `MAILBOX_TOKEN` is set, it writes the token with mode 600. Otherwise it writes a placeholder for you to edit.
+For the responder, use the installer. It writes the config, the environment file, and a service for the current platform. If `MAILBOX_TOKEN` is set, it writes the token with mode 600. Otherwise it writes a placeholder for you to edit.
 
 ```sh
 MAILBOX_TOKEN=pm_bob_token \
   node bin/mailbox.js install-responder \
-  --project alpha.io \
-  --folder ~/code/alpha.io \
-  --url https://mailbox.example.com/mcp \
-  --runner opencode \
-  --sandbox bwrap
-
-systemctl --user daemon-reload
-systemctl --user enable --now project-mailbox-responder-alpha-io
-journalctl --user -u project-mailbox-responder-alpha-io -f
+  --config ~/.config/project-mailbox/responder.json
 ```
 
-The unit restarts on failure. Use `--runner codex` or `--runner antigravity` for those agents. `--force` overwrites an existing unit and env file. `--unit-name` changes the unit name.
+On Linux the unit is `project-mailbox-responder.service`:
 
-The installer is Linux only because it writes a systemd unit. The mailbox and `respond` commands are plain Node and run on macOS and Windows. On macOS use launchd. On Windows use Task Scheduler or a service wrapper. Start with the same `respond` command shown above.
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now project-mailbox-responder
+journalctl --user -u project-mailbox-responder -f
+```
+
+The unit restarts on failure. Use `--runner` and `--sandbox` per project in the config. `--force` overwrites an existing service, config, and environment file. `--unit-name` changes the unit name.
+
+The installer writes a systemd user unit on Linux, a launchd plist on macOS, and a Task Scheduler XML plus a cmd wrapper on Windows. The macOS and Windows generators are tested. The services themselves were not run on those platforms here.
 
 ## Administration
 
@@ -301,12 +356,20 @@ node bin/mailbox.js token revoke 3
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
   --project alpha.io --folder ~/code/alpha.io --once
 
-# Run it continuously
+# Run every project in the config
 MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
-  --project alpha.io --folder ~/code/alpha.io --interval 10
+  --config ~/.config/project-mailbox/responder.json
 ```
 
-There is no web inbox. The admin CLI reads the local database. Add a read-only web view later if a human needs one.
+The local UI:
+
+```sh
+node bin/mailbox.js ui --db ~/mailbox/mailbox.db
+```
+
+It binds to `127.0.0.1`, prints a tokenized URL, and opens the browser. The pages cover the overview, projects and members, people and tokens, thread transcripts, and the responder config. The UI can save the responder config and write the service files. The service buttons use `systemctl --user` on Linux.
+
+The UI is local admin. It reads the SQLite database directly and issues tokens. Do not expose it on a public interface. It has no remote admin surface.
 
 ## Design notes
 
@@ -322,20 +385,22 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 6. The responder uses one ACP client for every built-in runner. It starts the harness's ACP server, creates a session in the project folder, and streams the answer. The ACP client enforces a read only permission policy. With `--sandbox bwrap`, the ACP server runs inside the sandbox and the ACP client stays outside.
 
-7. The responder verifies `whoami` against `--project` before it answers anything. `--member` is an optional extra check. The check is in `src/responder.js`.
+7. One responder service acts as one person. The config lists the projects it serves. The responder verifies `whoami` once, then checks that the token is a member of every configured project. The single project `--project` and `--member` flags remain for a quick test. The check is in `src/responder.js`.
 
 8. bwrap is Linux only. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
 
 9. A thread stores a designated answerer, a recipient, and a next member. The responder answers only when it is the designated answerer and the next member. Replying flips the next member to the other participant.
 
+10. The UI is a separate local HTTP server. It opens the same SQLite database, binds to loopback, and requires a random token in a cookie. It does not use the MCP endpoint.
+
 ## Next steps
 
-1. Add an OS sandbox around the Codex and Antigravity runners. Their current flags still allow reads outside the project.
+1. Run the macOS launchd and Windows Task Scheduler services on real machines. The generators are tested, the services are not.
 
-2. Add an OS sandbox around the OpenCode runner as defense in depth. Its tool list already confines the model.
+2. Test Claude Code, Hermes, Grok Build, Codex and Antigravity ACP servers end to end. They are not installed here.
 
-3. Add tested runners for Hermes and Grok Build. The generic `--command` runner is the starting point for each.
+3. Add push notifications so `inbox` does not need polling.
 
-4. Add push notifications so `inbox` does not need polling.
+4. Add an A2A facade for agents that do not speak MCP.
 
-5. Add an A2A facade for agents that do not speak MCP.
+5. Add service log streaming to the UI. The current UI writes the service files and controls systemd on Linux.

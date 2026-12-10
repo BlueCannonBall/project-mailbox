@@ -4,8 +4,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { openDatabase } from '../src/db.js';
 import { installResponder } from '../src/install-responder.js';
-import { runResponder } from '../src/responder.js';
+import { runConfiguredResponder, runResponder } from '../src/responder.js';
 import { startServer } from '../src/server.js';
+import { startUiServer } from '../src/ui-server.js';
+import {
+  configFromOptions,
+  defaultConfigPath,
+  readResponderConfig,
+} from '../src/config.js';
 import {
   addMember,
   addPerson,
@@ -36,14 +42,18 @@ Usage:
   project-mailbox token issue <person>
   project-mailbox token list [person]
   project-mailbox token revoke <id-or-prefix>
+  project-mailbox respond --config PATH
   project-mailbox respond --project P [--member M] --folder DIR [--runner opencode]
+  project-mailbox install-responder --config PATH
   project-mailbox install-responder --project P --folder DIR --url URL [--runner opencode]
   project-mailbox status [project] [--json]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
+  project-mailbox ui [--config PATH] [--port PORT] [--no-open]
 
 Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
+  --config PATH          Responder config file. Default: ~/.config/project-mailbox/responder.json
   --name NAME            Project display name
   --display NAME         Person or member display name
   --project P            Project for respond
@@ -61,8 +71,9 @@ Options:
   --max-tokens-per-thread N  Token budget for one thread. Default: 250000
   --max-tokens-per-day N     Token budget per person per day. Default: 1000000
   --once                 Poll once and exit
-  --unit-name NAME       systemd unit name for install-responder
-  --force                Overwrite an existing systemd unit or env file
+  --unit-name NAME       Service unit name for install-responder
+  --platform NAME        Service platform for install-responder. linux, darwin, or win32
+  --force                Overwrite an existing service, config, or env file
   --host HOST            Bind address for serve. Default: MAILBOX_HOST or 127.0.0.1
   --port PORT            Bind port for serve. Default: MAILBOX_PORT or 8787
   --allowed-host HOST    Accepted Host header for a non loopback bind. Repeatable
@@ -191,11 +202,42 @@ function printLog(threads) {
   }
 }
 
+function mailboxToken(values) {
+  return (
+    process.env.MAILBOX_TOKEN ??
+    (values['token-file']
+      ? readFileSync(resolve(values['token-file']), 'utf8').trim()
+      : undefined)
+  );
+}
+
+function parseCommandOption(values) {
+  if (!values.command) return undefined;
+  try {
+    return JSON.parse(values.command);
+  } catch {
+    throw new Error('--command must be a valid JSON array');
+  }
+}
+
+function printInstallResult(result) {
+  console.log(`wrote ${result.configPath}`);
+  console.log(`wrote ${result.envPath}`);
+  console.log(`wrote ${result.unitPath}`);
+  if (result.wrapperPath) console.log(`wrote ${result.wrapperPath}`);
+  if (!result.tokenInstalled) {
+    console.log('Put the person token in the env file before starting.');
+  }
+  console.log('Next:');
+  for (const command of result.commands) console.log(`  ${command}`);
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       db: { type: 'string' },
+      config: { type: 'string' },
       name: { type: 'string' },
       display: { type: 'string' },
       project: { type: 'string' },
@@ -203,6 +245,7 @@ async function main() {
       folder: { type: 'string' },
       runner: { type: 'string' },
       sandbox: { type: 'string' },
+      platform: { type: 'string' },
       command: { type: 'string' },
       'token-file': { type: 'string' },
       url: { type: 'string' },
@@ -213,6 +256,7 @@ async function main() {
       'max-tokens-per-thread': { type: 'string' },
       'max-tokens-per-day': { type: 'string' },
       once: { type: 'boolean' },
+      'no-open': { type: 'boolean' },
       host: { type: 'string' },
       port: { type: 'string' },
       'allowed-host': { type: 'string', multiple: true },
@@ -270,9 +314,52 @@ async function main() {
     return;
   }
 
+  if (command === 'ui') {
+    const instance = await startUiServer({
+      dbPath,
+      host: values.host ?? process.env.MAILBOX_UI_HOST ?? '127.0.0.1',
+      port: numberOption(values.port ?? process.env.MAILBOX_UI_PORT, 8788),
+      configPath: values.config ? resolve(values.config) : defaultConfigPath(),
+      open: values['no-open'] ? false : true,
+    });
+
+    console.log(`project-mailbox UI at ${instance.url}`);
+    console.log(`config ${instance.configPath}`);
+    console.log(`database ${resolve(dbPath)}`);
+
+    const shutdown = async () => {
+      await instance.close();
+      process.exit(0);
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    return;
+  }
+
   if (command === 'install-responder') {
+    const token = mailboxToken(values);
+
+    if (values.config) {
+      const configPath = resolve(values.config);
+      const config = readResponderConfig(configPath);
+      if (values.url) config.url = values.url;
+      const result = installResponder({
+        config,
+        configPath,
+        token,
+        name: values['unit-name'],
+        platform: values.platform,
+        force: values.force ?? false,
+        writeConfig: false,
+      });
+      printInstallResult(result);
+      return;
+    }
+
     if (!values.project || !values.folder || !values.url) {
-      throw new Error('install-responder needs --project, --folder and --url');
+      throw new Error(
+        'install-responder needs --config, or --project, --folder and --url'
+      );
     }
 
     const check = openDatabase(dbPath);
@@ -284,45 +371,60 @@ async function main() {
       check.close();
     }
 
-    const result = installResponder({
+    const config = configFromOptions({
+      url: values.url,
+      person: values.member,
       project: values.project,
       folder: values.folder,
-      url: values.url,
-      member: values.member,
       runner: values.runner ?? 'opencode',
       sandbox: values.sandbox ?? 'none',
-      name: values['unit-name'],
-      force: values.force ?? false,
+      command: parseCommandOption(values),
     });
 
-    console.log(`wrote ${result.unitPath}`);
-    console.log(`wrote ${result.envPath}`);
-    if (!result.tokenInstalled) {
-      console.log('Put the person token in the env file before starting.');
-    }
-    console.log('Next:');
-    console.log('  systemctl --user daemon-reload');
-    console.log(`  systemctl --user enable --now ${result.unitName}`);
-    console.log(`  journalctl --user -u ${result.unitName} -f`);
+    const result = installResponder({
+      config,
+      token,
+      name: values['unit-name'],
+      platform: values.platform,
+      force: values.force ?? false,
+    });
+    printInstallResult(result);
     return;
   }
 
   if (command === 'respond') {
-    const token =
-      process.env.MAILBOX_TOKEN ??
-      (values['token-file']
-        ? readFileSync(resolve(values['token-file']), 'utf8').trim()
-        : undefined);
+    const token = mailboxToken(values);
 
-    let customCommand;
-    if (values.command) {
-      try {
-        customCommand = JSON.parse(values.command);
-      } catch {
-        throw new Error('--command must be a valid JSON array');
-      }
+    if (values.config) {
+      const config = readResponderConfig(values.config);
+      if (values.url) config.url = values.url;
+      await runConfiguredResponder({
+        config,
+        token,
+        intervalMs: values.interval
+          ? numberOption(values.interval, 10) * 1000
+          : undefined,
+        timeoutMs: values.timeout
+          ? numberOption(values.timeout, 180) * 1000
+          : undefined,
+        once: values.once ?? false,
+        maxAnswers: values['max-answers']
+          ? numberOption(values['max-answers'], 1)
+          : Infinity,
+        maxAttempts: values['max-attempts']
+          ? numberOption(values['max-attempts'], 3)
+          : undefined,
+        maxTokensPerThread: values['max-tokens-per-thread']
+          ? numberOption(values['max-tokens-per-thread'], 250_000)
+          : undefined,
+        maxTokensPerDay: values['max-tokens-per-day']
+          ? numberOption(values['max-tokens-per-day'], 1_000_000)
+          : undefined,
+      });
+      return;
     }
 
+    const customCommand = parseCommandOption(values);
     await runResponder({
       url: values.url ?? process.env.MAILBOX_URL ?? 'http://127.0.0.1:8787/mcp',
       token,

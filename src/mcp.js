@@ -205,12 +205,12 @@ export function registerTools(server, { db, auth, config, limiter }) {
     {
       title: 'Show token usage',
       description:
-        'Return token usage for one thread, the last 24 hours and the total. Only usage reported to the mailbox is counted. Use it before answering when a token budget is active.',
+        'Return token usage for one thread, the last 24 hours and the total. Without project, return the person across every project. Only usage reported to the mailbox is counted. Use it before answering when a token budget is active.',
       inputSchema: z.object({
         project: z
           .string()
           .optional()
-          .describe('Project slug. Optional when this token belongs to exactly one project'),
+          .describe('Project slug. Omit to return every project this person belongs to'),
         thread_id: z
           .number()
           .int()

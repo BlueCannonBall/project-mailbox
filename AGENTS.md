@@ -11,10 +11,12 @@ node bin/mailbox.js person add alice --display Alice
 node bin/mailbox.js project add alpha.io --name Alpha
 node bin/mailbox.js member add alpha.io alice --display Alice
 node bin/mailbox.js token issue alice
+MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --config ~/.config/project-mailbox/responder.json
 MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --folder ~/code/alpha.io
 node bin/mailbox.js status alpha.io
-node bin/mailbox.js install-responder --project alpha.io --folder ~/code/alpha.io --url https://mailbox.example.com/mcp
+MAILBOX_TOKEN=pm_... node bin/mailbox.js install-responder --config ~/.config/project-mailbox/responder.json
 node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
+node bin/mailbox.js ui --db ./mailbox.db
 ```
 
 ## Architecture
@@ -23,10 +25,12 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 - `src/store.js` owns every database query. Tokens belong to people. Every project call resolves the person to a membership. Thread calls require the person to be one of the two participants.
 - `src/mcp.js` registers the MCP tools on a fresh `McpServer` per request.
 - `src/server.js` verifies bearer tokens, checks Host and Origin, then hands the request to `createMcpHandler` and `toNodeHandler`.
-- `src/responder.js` polls the mailbox, runs the ACP server, and posts the answer.
+- `src/config.js` owns the responder config schema, defaults, path layout, and read/write.
+- `src/responder.js` polls the mailbox, runs the ACP server, and posts the answer. It supports one project or a config with many projects.
 - `src/acp-runner.js` is the ACP client. It launches the harness ACP server, creates a session, streams the answer, and enforces the read only permission policy.
 - `src/sandbox.js` builds the bubblewrap mount set and the sanitized sandbox environment.
-- `src/install-responder.js` writes the systemd user unit and the private env file.
+- `src/install-responder.js` writes the systemd user unit, launchd plist, or Task Scheduler XML, plus the private env file and the config.
+- `src/ui-server.js` is the local admin UI server. `ui/` is the browser frontend.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
 
 ## Invariants
@@ -40,7 +44,7 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 7. The message cap and rate limit are loop guards, not authorization.
 8. The responder resolves the project folder with `realpath` and checks that it is a directory before use.
 9. Every thread stores `created_by`, `recipient` and `next_member`. `ask` sets `next_member` to the recipient. `reply` flips it to the other participant. The responder answers only when it is `recipient` and `next_member`.
-10. The responder must verify `whoami` for `--project` before answering. `--member` is an optional check. A token for a person who is not a member is a hard error.
+10. The responder must verify `whoami` before answering. For one project, check that project. For a config, call `whoami` once and check every configured project. A token for a person who is not a member is a hard error.
 11. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
 12. The responder must use the ACP client for every built-in runner. Do not add per harness CLI parsers or flag lists. The ACP client allows read, search and think, and denies edit, delete, move, execute, fetch and switch mode.
 13. Token usage comes from the ACP response. The plain command runner estimates from characters. The budget defaults are 250000 per thread and 1000000 per person per day.
@@ -54,15 +58,15 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 
 ## Testing
 
-`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. `test/install.test.js` covers the systemd unit and private env file. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set and the real home boundary. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the local UI server and exercises people, projects, tokens and the responder config. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
 
 Live checks are documented in the README. OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
 
 ## Known limits
 
 - No TLS. Use Caddy, nginx, or Tailscale.
-- The install-responder command writes systemd units and is Linux only. macOS needs launchd and Windows needs Task Scheduler or a wrapper.
-- No web UI. Admin access is the local CLI.
+- The install-responder command writes systemd, launchd, and Task Scheduler files. The macOS and Windows services were not run here.
+- The UI is local only. It binds to loopback and is admin access.
 - No approval queue, by design. The responder answers automatically.
 - Token budgets come from ACP usage. The plain command runner estimates. Defaults are 250000 per thread and 1000000 per person per day.
 - The bwrap sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.

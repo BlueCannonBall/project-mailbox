@@ -1,0 +1,17 @@
+{
+  "url": "https://mailbox.example.com/mcp",
+  "person": "bob",
+  "intervalSeconds": 10,
+  "timeoutSeconds": 180,
+  "maxAttempts": 3,
+  "maxTokensPerThread": 250000,
+  "maxTokensPerDay": 1000000,
+  "projects": [
+    {
+      "project": "alpha.io",
+      "folder": "/home/bob/code/alpha.io",
+      "runner": "opencode",
+      "sandbox": "bwrap"
+    }
+  ]
+}

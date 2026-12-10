@@ -8,7 +8,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { openDatabase } from '../src/db.js';
 import { addMember, addPerson, createProject, issueToken } from '../src/store.js';
 import { startServer } from '../src/server.js';
-import { runResponder } from '../src/responder.js';
+import { runConfiguredResponder, runResponder } from '../src/responder.js';
 
 const hasBwrap = spawnSync('bwrap', ['--version']).status === 0;
 
@@ -477,6 +477,122 @@ test('the responder skips a thread that is over its token budget', async () => {
     ).structuredContent;
     assert.equal(thread.messages.length, 2);
     assert.equal(thread.messages[1].body, 'Huge prior spend');
+  } finally {
+    for (const client of clients) await client.close();
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the configured responder answers for more than one project', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'responder-config-test-'));
+  const dbPath = join(dir, 'mailbox.db');
+  const alphaFolder = join(dir, 'alpha.io');
+  const betaFolder = join(dir, 'beta.io');
+  mkdirSync(alphaFolder, { recursive: true });
+  mkdirSync(betaFolder, { recursive: true });
+  writeFileSync(join(alphaFolder, 'README.md'), 'alpha notes\n');
+  writeFileSync(join(betaFolder, 'README.md'), 'beta notes\n');
+
+  const db = openDatabase(dbPath);
+  let tokens;
+  try {
+    addPerson(db, { name: 'alice', displayName: 'Alice' });
+    addPerson(db, { name: 'bob', displayName: 'Bob' });
+    createProject(db, { slug: 'alpha.io', name: 'Alpha' });
+    createProject(db, { slug: 'beta.io', name: 'Beta' });
+    addMember(db, 'alpha.io', { personName: 'alice', displayName: 'Alice' });
+    addMember(db, 'alpha.io', { personName: 'bob', displayName: 'Bob' });
+    addMember(db, 'beta.io', { personName: 'alice', displayName: 'Alice' });
+    addMember(db, 'beta.io', { personName: 'bob', displayName: 'Bob' });
+    tokens = {
+      alice: issueToken(db, 'alice').token,
+      bob: issueToken(db, 'bob').token,
+    };
+  } finally {
+    db.close();
+  }
+
+  const instance = await startServer({
+    dbPath,
+    host: '127.0.0.1',
+    port: 0,
+    allowedHosts: ['localhost'],
+    quiet: true,
+  });
+
+  const clients = [];
+  try {
+    const alice = await connect(instance.url, tokens.alice);
+    clients.push(alice);
+
+    const alpha = (
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'alpha.io', question: 'Alpha question' },
+      })
+    ).structuredContent;
+    const beta = (
+      await alice.callTool({
+        name: 'ask',
+        arguments: { project: 'beta.io', question: 'Beta question' },
+      })
+    ).structuredContent;
+
+    await runConfiguredResponder({
+      config: {
+        url: `${instance.url}/mcp`,
+        person: 'bob',
+        intervalSeconds: 10,
+        timeoutSeconds: 30,
+        maxAttempts: 3,
+        maxTokensPerThread: 250_000,
+        maxTokensPerDay: 1_000_000,
+        projects: [
+          {
+            project: 'alpha.io',
+            folder: alphaFolder,
+            runner: 'command',
+            sandbox: 'none',
+            command: [
+              process.execPath,
+              '-e',
+              "process.stdout.write('alpha answer')",
+            ],
+          },
+          {
+            project: 'beta.io',
+            folder: betaFolder,
+            runner: 'command',
+            sandbox: 'none',
+            command: [
+              process.execPath,
+              '-e',
+              "process.stdout.write('beta answer')",
+            ],
+          },
+        ],
+      },
+      token: tokens.bob,
+      once: true,
+      logger: quietLogger(),
+    });
+
+    const alphaThread = (
+      await alice.callTool({
+        name: 'read_thread',
+        arguments: { thread_id: alpha.thread_id },
+      })
+    ).structuredContent;
+    const betaThread = (
+      await alice.callTool({
+        name: 'read_thread',
+        arguments: { thread_id: beta.thread_id },
+      })
+    ).structuredContent;
+
+    assert.equal(alphaThread.messages.at(-1).body, 'alpha answer');
+    assert.equal(betaThread.messages.at(-1).body, 'beta answer');
   } finally {
     for (const client of clients) await client.close();
     await instance.close();

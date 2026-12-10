@@ -668,10 +668,41 @@ function summarizeUsage(db, where, params) {
   };
 }
 
-export function usage(db, auth, { project, threadId } = {}) {
-  const me = resolveProject(db, auth, project);
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+function summarizeUsageForPerson(db, personId, since) {
+  if (since) {
+    return summarizeUsage(
+      db,
+      'member_id IN (SELECT id FROM members WHERE person_id = ?) AND created_at >= ?',
+      [personId, since]
+    );
+  }
+  return summarizeUsage(
+    db,
+    'member_id IN (SELECT id FROM members WHERE person_id = ?)',
+    [personId]
+  );
+}
 
+export function usage(db, auth, { project, threadId } = {}) {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const personDay = summarizeUsageForPerson(db, auth.personId, since);
+  const personTotal = summarizeUsageForPerson(db, auth.personId, null);
+
+  if (!project) {
+    const projects = membershipsForPerson(db, auth.personId).map((member) => ({
+      project: member.project_slug,
+      day: summarizeUsage(db, 'member_id = ? AND created_at >= ?', [member.id, since]),
+      total: summarizeUsage(db, 'member_id = ?', [member.id]),
+    }));
+    return {
+      person: auth.personName,
+      day: personDay,
+      total: personTotal,
+      projects,
+    };
+  }
+
+  const me = resolveProject(db, auth, project);
   let thread = null;
   if (threadId != null) {
     const { thread: row } = getThreadForPerson(db, auth, threadId);
@@ -686,6 +717,8 @@ export function usage(db, auth, { project, threadId } = {}) {
     thread,
     day: summarizeUsage(db, 'member_id = ? AND created_at >= ?', [me.id, since]),
     total: summarizeUsage(db, 'member_id = ?', [me.id]),
+    person_day: personDay,
+    person_total: personTotal,
   };
 }
 
@@ -814,4 +847,59 @@ export function projectLog(db, projectSlug, { limit = 20, full = false } = {}) {
         })),
     };
   });
+}
+
+export function threadDetail(db, threadId, { limit = 200, full = true } = {}) {
+  const thread = getThreadRow(db, threadId);
+  if (!thread) throw new MailboxError(`thread ${threadId} not found`, 'NOT_FOUND');
+
+  const messages = db
+    .prepare(
+      `SELECT * FROM (
+         SELECT m.id, m.thread_id, m.body, m.created_at,
+                s.name AS from_name, s.display_name AS from_display
+         FROM messages m
+         JOIN members s ON s.id = m.sender_id
+         WHERE m.thread_id = ?
+         ORDER BY m.id DESC
+         LIMIT ?
+       ) ORDER BY id ASC`
+    )
+    .all(thread.id, limit)
+    .map((row) => ({
+      id: row.id,
+      from: row.from_name,
+      from_display: row.from_display,
+      body: full ? row.body : row.body.replace(/\s+/g, ' ').slice(0, 500),
+      created_at: row.created_at,
+    }));
+
+  return {
+    thread: {
+      id: thread.id,
+      project: thread.project_slug,
+      project_name: thread.project_name,
+      subject: thread.subject,
+      status: thread.status,
+      created_by: thread.created_by_name,
+      recipient: thread.recipient_name,
+      next_member: thread.next_member_name,
+      created_at: thread.created_at,
+      updated_at: thread.updated_at,
+    },
+    messages,
+  };
+}
+
+export function adminCloseThread(db, threadId) {
+  const thread = getThreadRow(db, threadId);
+  if (!thread) throw new MailboxError(`thread ${threadId} not found`, 'NOT_FOUND');
+  if (thread.status === 'closed') {
+    return { thread_id: thread.id, status: 'closed', changed: false };
+  }
+  db.prepare("UPDATE threads SET status = 'closed', updated_at = ? WHERE id = ?").run(
+    now(),
+    thread.id
+  );
+  return { thread_id: thread.id, status: 'closed', changed: true };
 }

@@ -1,113 +1,241 @@
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import {
+  envPathForConfig,
+  normalizeResponderConfig,
+  responderPaths,
+} from './config.js';
 
 function systemdQuote(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-function unitSegment(value) {
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function xmlEscape(value) {
   return String(value)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function normalizeFolders(config, configPath) {
+  const baseDir = configPath ? dirname(resolve(configPath)) : process.cwd();
+  const normalized = normalizeResponderConfig(config, { baseDir });
+  for (const project of normalized.projects) {
+    const folder = resolve(project.folder);
+    if (!existsSync(folder)) {
+      throw new Error(`project folder does not exist: ${project.folder}`);
+    }
+    if (!statSync(folder).isDirectory()) {
+      throw new Error(`project folder is not a directory: ${project.folder}`);
+    }
+    project.folder = realpathSync(folder);
+  }
+  new URL(normalized.url);
+  return normalized;
 }
 
 export function installResponder({
-  project,
-  folder,
-  url,
-  member,
-  runner = 'opencode',
-  sandbox = 'none',
-  name,
+  config,
+  configPath,
+  envPath,
   token,
+  name,
   configHome,
+  launchDir,
   platform = process.platform,
   force = false,
+  writeConfig = true,
 }) {
-  if (platform !== 'linux') {
-    throw new Error(
-      'install-responder writes a systemd unit, which only works on Linux. On macOS use launchd. On Windows use Task Scheduler or a service wrapper. The mailbox and respond commands themselves run on any OS with Node 24.'
+  if (!config) throw new Error('config is required');
+  if (!['linux', 'darwin', 'win32'].includes(platform)) {
+    throw new Error(`unsupported platform ${platform}`);
+  }
+
+  const paths = responderPaths({ configHome, name, platform, launchDir });
+  const finalConfigPath = configPath ? resolve(configPath) : paths.configPath;
+  const finalEnvPath = envPath
+    ? resolve(envPath)
+    : envPathForConfig(finalConfigPath, paths);
+  const normalized = normalizeFolders(config, finalConfigPath);
+
+  if (!force) {
+    const existing = [
+      writeConfig ? finalConfigPath : null,
+      finalEnvPath,
+      paths.unitPath,
+    ].filter((path) => path && existsSync(path));
+    if (existing.length > 0) {
+      throw new Error(`already installed at ${existing.join(', ')}; pass --force to overwrite`);
+    }
+  }
+
+  mkdirSync(dirname(finalConfigPath), { recursive: true });
+  mkdirSync(dirname(finalEnvPath), { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(paths.unitPath), { recursive: true });
+
+  if (writeConfig) {
+    writeFileSync(
+      finalConfigPath,
+      `${JSON.stringify(normalized, null, 2)}\n`,
+      { mode: 0o644 }
     );
   }
-  if (!project) throw new Error('project is required');
-  if (!folder) throw new Error('folder is required');
-  if (!url) throw new Error('url is required');
-
-  const folderPath = realpathSync(resolve(folder));
-  if (!statSync(folderPath).isDirectory()) {
-    throw new Error(`not a directory: ${folder}`);
-  }
-  new URL(url);
-
-  const repo = resolve(import.meta.dirname, '..');
-  const script = join(repo, 'bin', 'mailbox.js');
-  const configRoot = configHome ?? process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config');
-  const unitDir = join(configRoot, 'systemd', 'user');
-  const envDir = join(configRoot, 'project-mailbox');
-  const unitName = name ?? `project-mailbox-responder-${unitSegment(project)}`;
-  const unitPath = join(unitDir, `${unitName}.service`);
-  const envPath = join(envDir, 'responder.env');
-
-  if (!force && (existsSync(unitPath) || existsSync(envPath))) {
-    throw new Error(`already installed at ${unitPath} or ${envPath}; pass --force to overwrite`);
-  }
-
-  mkdirSync(unitDir, { recursive: true });
-  mkdirSync(envDir, { recursive: true, mode: 0o700 });
-
-  const args = [
-    process.execPath,
-    script,
-    'respond',
-    '--project',
-    project,
-    '--folder',
-    folderPath,
-    '--url',
-    url,
-    '--runner',
-    runner,
-  ];
-  if (member) args.push('--member', member);
-  if (sandbox && sandbox !== 'none') args.push('--sandbox', sandbox);
-
-  const unit = `[Unit]
-Description=project-mailbox responder for ${project}
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=${repo}
-EnvironmentFile=${envPath}
-ExecStart=${args.map(systemdQuote).join(' ')}
-Restart=on-failure
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-Environment=NODE_ENV=production
-
-[Install]
-WantedBy=default.target
-`;
 
   const actualToken = token ?? process.env.MAILBOX_TOKEN;
   const env = `# Token for the person this responder acts as.
 # Generated by project-mailbox install-responder.
 MAILBOX_TOKEN=${actualToken ?? 'pm_replace_me'}
 `;
+  writeFileSync(finalEnvPath, env, { mode: 0o600 });
 
-  writeFileSync(unitPath, unit, { mode: 0o644 });
-  writeFileSync(envPath, env, { mode: 0o600 });
-
-  return {
-    unitPath,
-    envPath,
-    unitName,
-    folder: folderPath,
+  const repo = resolve(import.meta.dirname, '..');
+  const script = join(repo, 'bin', 'mailbox.js');
+  const node = process.execPath;
+  const result = {
+    platform,
+    unitName: paths.unitName,
+    label: paths.label,
+    unitPath: paths.unitPath,
+    configPath: finalConfigPath,
+    envPath: finalEnvPath,
+    wrapperPath: null,
     tokenInstalled: Boolean(actualToken),
+    commands: [],
   };
+
+  if (platform === 'linux') {
+    const args = [node, script, 'respond', '--config', finalConfigPath];
+    const unit = `[Unit]
+Description=project-mailbox responder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=${repo}
+EnvironmentFile=${finalEnvPath}
+ExecStart=${args.map(systemdQuote).join(' ')}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=default.target
+`;
+    writeFileSync(paths.unitPath, unit, { mode: 0o644 });
+    result.commands = [
+      'systemctl --user daemon-reload',
+      `systemctl --user enable --now ${paths.unitName}`,
+      `journalctl --user -u ${paths.unitName} -f`,
+    ];
+    return result;
+  }
+
+  if (platform === 'darwin') {
+    const wrapper = `#!/bin/sh
+set -a
+. ${shellQuote(finalEnvPath)}
+set +a
+exec ${shellQuote(node)} ${shellQuote(script)} respond --config ${shellQuote(finalConfigPath)}
+`;
+    writeFileSync(paths.wrapperPath, wrapper, { mode: 0o700 });
+
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${xmlEscape(paths.label)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>${xmlEscape(paths.wrapperPath)}</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>${xmlEscape(repo)}</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${xmlEscape(paths.logPath)}</string>
+  <key>StandardErrorPath</key>
+  <string>${xmlEscape(paths.logPath)}</string>
+</dict>
+</plist>
+`;
+    writeFileSync(paths.unitPath, plist, { mode: 0o644 });
+    result.wrapperPath = paths.wrapperPath;
+    result.commands = [
+      `launchctl bootstrap gui/$(id -u) ${paths.unitPath}`,
+      `launchctl kickstart -k gui/$(id -u)/${paths.label}`,
+      `tail -f ${paths.logPath}`,
+    ];
+    return result;
+  }
+
+  const cmd = `@echo off
+setlocal
+for /f "usebackq tokens=1,* delims==" %%A in (\`findstr /b "MAILBOX_TOKEN=" "${finalEnvPath}"\`) do set "MAILBOX_TOKEN=%%B"
+"${node}" "${script}" respond --config "${finalConfigPath}"
+`;
+  writeFileSync(paths.windowsWrapperPath, cmd, { mode: 0o700 });
+
+  const task = `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>project-mailbox responder</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>cmd.exe</Command>
+      <Arguments>/c "${xmlEscape(paths.windowsWrapperPath)}"</Arguments>
+      <WorkingDirectory>${xmlEscape(repo)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+`;
+  writeFileSync(paths.unitPath, `\ufeff${task}`, 'utf16le');
+  result.wrapperPath = paths.windowsWrapperPath;
+  result.commands = [
+    `schtasks /Create /TN "${paths.unitName}" /XML "${paths.unitPath}" /F`,
+    `schtasks /Run /TN "${paths.unitName}"`,
+    `schtasks /Query /TN "${paths.unitName}"`,
+  ];
+  return result;
 }
