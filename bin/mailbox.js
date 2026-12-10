@@ -38,7 +38,7 @@ Usage:
   project-mailbox person list
   project-mailbox project add <slug> [--name NAME]
   project-mailbox project list
-  project-mailbox member add <project> <person> [--display NAME]
+  project-mailbox member add <project> <person>
   project-mailbox member list <project>
   project-mailbox token issue <person>
   project-mailbox token list [person]
@@ -58,7 +58,7 @@ Options:
   --config PATH          Responder config file. Default: ~/.config/project-mailbox/responder.json
   --mailbox-url URL      Public mailbox URL shown in the UI
   --name NAME            Project display name
-  --display NAME         Person or member display name
+  --display NAME         Person display name
   --project P            Project for respond
   --member M             Optional member name check for respond
   --folder DIR           Project folder the responder may read
@@ -92,7 +92,7 @@ Examples:
   project-mailbox init --db ~/mailbox/mailbox.db
   project-mailbox person add alice --display Alice
   project-mailbox project add alpha.io --name Alpha
-  project-mailbox member add alpha.io alice --display Alice
+  project-mailbox member add alpha.io alice
   project-mailbox token issue alice
   project-mailbox respond --project alpha.io --folder ~/code/alpha.io
   project-mailbox install-responder --project alpha.io --folder ~/code/alpha.io --url https://mailbox.example.com/mcp
@@ -135,7 +135,7 @@ function printMembers(members) {
     return;
   }
   for (const member of members) {
-    console.log(`${member.name}\t${member.display_name}\t${member.person_name}`);
+    console.log(`${member.name}\t${member.person_display}\t${member.person_name}`);
   }
 }
 
@@ -168,7 +168,7 @@ function printStatus(result) {
   console.log(`project ${result.project} (${result.name})`);
   console.log('members');
   for (const member of result.members) {
-    console.log(`  ${member.name}\t${member.display_name}\t${member.person_name}`);
+    console.log(`  ${member.name}\t${member.person_display}\t${member.person_name}`);
   }
   console.log('threads');
   if (result.threads.length === 0) {
@@ -507,7 +507,6 @@ async function main() {
     if (command === 'member' && positionals[1] === 'add') {
       const member = addMember(db, positionals[2], {
         personName: positionals[3],
-        displayName: values.display,
       });
       console.log(`added ${member.person_name} to ${positionals[2]} as ${member.name}`);
       return;

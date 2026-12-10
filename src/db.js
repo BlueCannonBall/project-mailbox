@@ -22,7 +22,6 @@ CREATE TABLE IF NOT EXISTS members (
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  display_name TEXT NOT NULL,
   created_at TEXT NOT NULL,
   UNIQUE(project_id, name),
   UNIQUE(project_id, person_id)
@@ -189,6 +188,20 @@ function migrateV1ToV2(db) {
   }
 }
 
+function migrateV3ToV4(db) {
+  db.exec('BEGIN');
+  try {
+    if (columns(db, 'members').includes('display_name')) {
+      db.exec('ALTER TABLE members DROP COLUMN display_name');
+    }
+    db.exec('PRAGMA user_version = 4');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function migrateV2ToV3(db) {
   db.exec('BEGIN');
   try {
@@ -228,13 +241,17 @@ export function openDatabase(path) {
     db.exec(SCHEMA);
     db.exec(INDEXES_CORE);
     db.exec(INDEXES_USAGE);
-    db.exec('PRAGMA user_version = 3');
+    db.exec('PRAGMA user_version = 4');
   } else if (version === 1) {
     migrateV1ToV2(db);
     migrateV2ToV3(db);
+    migrateV3ToV4(db);
   } else if (version === 2) {
     migrateV2ToV3(db);
+    migrateV3ToV4(db);
   } else if (version === 3) {
+    migrateV3ToV4(db);
+  } else if (version === 4) {
     db.exec(SCHEMA);
     db.exec(INDEXES_CORE);
     db.exec(INDEXES_USAGE);

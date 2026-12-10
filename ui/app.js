@@ -140,7 +140,7 @@ async function renderProjects() {
       <article class="card">
         <h2>Add project</h2>
         <form id="project-form" class="stack">
-          <label>Slug <input name="slug" placeholder="alpha.io" required pattern="[a-z0-9][a-z0-9._-]*"></label>
+          <label>Project ID <input name="slug" placeholder="alpha.io" required pattern="[a-z0-9][a-z0-9._-]*"></label>
           <label>Display name <input name="name" placeholder="Alpha"></label>
           <button class="primary" type="submit">Add project</button>
         </form>
@@ -182,7 +182,7 @@ async function renderProjects() {
           ${
             project.members.length === 0
               ? '<p class="muted">No members.</p>'
-              : `<table><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
+              : `<table class="compact"><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
                   ${project.members
                     .map(
                       (member) =>
@@ -293,7 +293,7 @@ async function renderPeople() {
       <article class="card">
         <h2>Add person</h2>
         <form id="person-form" class="stack">
-          <label>Handle <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._-]*"></label>
+          <label>Username <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._-]*"></label>
           <label>Display name <input name="displayName" placeholder="Alice"></label>
           <button class="primary" type="submit">Add person</button>
         </form>

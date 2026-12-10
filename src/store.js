@@ -112,17 +112,16 @@ function membershipForPerson(db, projectId, personId) {
     .get(projectId, personId);
 }
 
-export function addMember(db, projectSlug, { personName, displayName }) {
+export function addMember(db, projectSlug, { personName }) {
   const project = getProjectBySlug(db, projectSlug);
   if (!project) throw new MailboxError(`no project ${projectSlug}`, 'NOT_FOUND');
   const person = getPerson(db, personName);
   if (!person) throw new MailboxError(`no person ${personName}`, 'NOT_FOUND');
 
-  const display = requireString(displayName ?? person.display_name, 'display name');
   try {
     db.prepare(
-      'INSERT INTO members (project_id, person_id, name, display_name, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(project.id, person.id, person.name, display, now());
+      'INSERT INTO members (project_id, person_id, name, created_at) VALUES (?, ?, ?, ?)'
+    ).run(project.id, person.id, person.name, now());
   } catch (error) {
     if (String(error.message).includes('UNIQUE')) {
       throw new MailboxError(`${person.name} is already a member of ${projectSlug}`, 'CONFLICT');
@@ -238,9 +237,11 @@ export function authenticate(db, token) {
 export function membershipsForPerson(db, personId) {
   return db
     .prepare(
-      `SELECT m.*, p.slug AS project_slug, p.name AS project_name
+      `SELECT m.*, p.slug AS project_slug, p.name AS project_name,
+              pe.display_name AS person_display
        FROM members m
        JOIN projects p ON p.id = m.project_id
+       JOIN people pe ON pe.id = m.person_id
        WHERE m.person_id = ?
        ORDER BY p.slug`
     )
@@ -325,7 +326,13 @@ function markRead(db, threadId, memberId, messageId) {
 
 function resolveRecipient(db, me, to) {
   const peers = db
-    .prepare('SELECT * FROM members WHERE project_id = ? AND id != ? ORDER BY name')
+    .prepare(
+      `SELECT m.*, pe.display_name AS person_display
+       FROM members m
+       JOIN people pe ON pe.id = m.person_id
+       WHERE m.project_id = ? AND m.id != ?
+       ORDER BY m.name`
+    )
     .all(me.project_id, me.id);
 
   if (to) {
@@ -401,7 +408,7 @@ export async function ask(
     project: me.project_slug,
     subject: cleanSubject || 'question',
     to: recipient.name,
-    to_display: recipient.display_name,
+    to_display: recipient.person_display,
     next_member: recipient.name,
     answerer: recipient.name,
     status: 'open',
@@ -551,9 +558,10 @@ export function readThread(db, auth, threadId, { limit = 50, markAsRead = true }
     .prepare(
       `SELECT * FROM (
          SELECT m.id, m.thread_id, m.sender_id, m.body, m.created_at,
-                s.name AS from_name, s.display_name AS from_display
+                s.name AS from_name, pe.display_name AS from_display
          FROM messages m
          JOIN members s ON s.id = m.sender_id
+         JOIN people pe ON pe.id = s.person_id
          WHERE m.thread_id = ?
          ORDER BY m.id DESC
          LIMIT ?
@@ -590,9 +598,10 @@ async function waitForMessage(
   while (true) {
     const row = db
       .prepare(
-        `SELECT m.*, s.name AS from_name, s.display_name AS from_display
+        `SELECT m.*, s.name AS from_name, pe.display_name AS from_display
          FROM messages m
          JOIN members s ON s.id = m.sender_id
+         JOIN people pe ON pe.id = s.person_id
          WHERE m.thread_id = ? AND m.id > ? AND m.sender_id = ?
          ORDER BY m.id ASC LIMIT 1`
       )
@@ -728,10 +737,14 @@ export function whoami(db, auth, { project } = {}) {
     project: member.project_slug,
     project_name: member.project_name,
     member: member.name,
-    member_display: member.display_name,
+    member_display: member.person_display,
     peers: db
       .prepare(
-        'SELECT name, display_name FROM members WHERE project_id = ? AND id != ? ORDER BY name'
+        `SELECT pe.name, pe.display_name AS display_name
+         FROM members m
+         JOIN people pe ON pe.id = m.person_id
+         WHERE m.project_id = ? AND m.id != ?
+         ORDER BY pe.name`
       )
       .all(member.project_id, member.id),
   }));
@@ -857,9 +870,10 @@ export function threadDetail(db, threadId, { limit = 200, full = true } = {}) {
     .prepare(
       `SELECT * FROM (
          SELECT m.id, m.thread_id, m.body, m.created_at,
-                s.name AS from_name, s.display_name AS from_display
+                s.name AS from_name, pe.display_name AS from_display
          FROM messages m
          JOIN members s ON s.id = m.sender_id
+         JOIN people pe ON pe.id = s.person_id
          WHERE m.thread_id = ?
          ORDER BY m.id DESC
          LIMIT ?

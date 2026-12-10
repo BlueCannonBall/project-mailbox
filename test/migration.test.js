@@ -98,7 +98,14 @@ test('a version 1 database migrates to the person token model', () => {
 
   const db = openDatabase(dbPath);
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(
+      db
+        .prepare('PRAGMA table_info(members)')
+        .all()
+        .some((column) => column.name === 'display_name'),
+      false
+    );
     assert.equal(
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'usage'").get().name,
       'usage'
