@@ -73,7 +73,7 @@ export function installResponder({
   ];
   if (member) args.push('--member', member);
   if (sandbox && sandbox !== 'none') args.push('--sandbox', sandbox);
-  if (opencodeDb) args.push('--opencode-db', opencodeDb);
+  if (opencodeDb && sandbox !== 'bwrap') args.push('--opencode-db', opencodeDb);
 
   const unit = `[Unit]
 Description=project-mailbox responder for ${project}
