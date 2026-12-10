@@ -2,7 +2,7 @@
 
 A small project scoped MCP mailbox. It lets an agent in one project ask an agent in the same project on another machine, without either human copying a screenshot or paraphrasing the answer.
 
-It is a relay, not an agent network. One SQLite file, bearer tokens, and an optional responder that answers from your project folder.
+It is a relay, not an agent network. One SQLite file, bearer tokens, and a responder that answers from your project folder.
 
 ## What it guarantees
 
@@ -16,11 +16,11 @@ It is a relay, not an agent network. One SQLite file, bearer tokens, and an opti
 
 5. **Loop control.** Every thread has a designated answerer and a next member. The responder answers only when it is the designated answerer and it is its turn. After it answers, the turn flips, so two responders do not answer each other. A per thread message cap, a per token rate limit, and a per thread and per person per day token budget are the next lines of defense.
 
-6. **Runner behavior is consistent.** `--sandbox none` runs the runner normally, with its own tools and the project folder as its working directory. `--sandbox bwrap` runs the same runner inside a Linux mount namespace that mounts only the project, the runtime, and the runner config. The rest of your home is not mounted. The sandbox does not change the runner's tools. It changes what the process can see.
+6. **Runner behavior is consistent.** The responder speaks ACP for every built-in runner. It starts the same kind of ACP server, creates a session in the project folder, and sends the prompt. `--sandbox bwrap` runs the ACP server inside a Linux mount namespace that mounts only the project, the runtime, and the runner config. The rest of your home is not mounted. The sandbox does not change the runner's tools. It changes what the process can see.
 
-Without the sandbox, write protection depends on the runner. Codex runs with its own read-only flag. OpenCode and Antigravity can write. With `--sandbox bwrap`, the project mount is read only for all of them.
+7. **Read only ACP policy.** The ACP client allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. This is a permission gate at the protocol level, not a prompt instruction. A harness that auto-approves a tool without asking can bypass it. The sandbox is the hard boundary.
 
-7. **Codex and Antigravity support.** Both runners work and were tested end to end. They behave like the others. Without `--sandbox bwrap`, they have their normal file access. With it, the project is the only file tree mounted.
+8. **Mailbox token isolation.** The ACP server does not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
 
 ## What it does not guarantee
 
@@ -33,6 +33,8 @@ Without the sandbox, write protection depends on the runner. Codex runs with its
 4. **Transport security.** The server does not terminate TLS. Put it behind Caddy, nginx, or Tailscale.
 
 5. **Human approval.** There is none by design. The responder answers automatically. Its limits are the project folder, the runner permissions, the message cap, the rate limit, and the token budget. The token budget is approximate when a runner does not report exact usage.
+
+6. **Client filesystem and terminal methods.** The ACP client does not implement them. A harness that relies on the client to read files or run terminals may not work.
 
 ## Quick start
 
@@ -118,7 +120,7 @@ MAILBOX_TOKEN=pm_your_token \
 
 ## The responder
 
-The responder is optional. Without it, your assistant checks the inbox and replies when you ask it to. With it, the answering side runs automatically.
+The responder is the answering side. It polls the inbox and runs the project's agent automatically. Without it, a human has to drive the agent, which is the relay this project exists to remove.
 
 The responder reads your real project folder. You do not need a copy. Start it with the folder that contains the project you want it to answer from:
 
@@ -129,7 +131,6 @@ MAILBOX_TOKEN=pm_bob_token \
   --folder ~/code/alpha.io \
   --url https://mailbox.example.com/mcp \
   --runner opencode \
-  --model llm-budget/opencode-go/deepseek-v4.1-flash \
   --interval 10
 ```
 
@@ -141,29 +142,33 @@ The three inputs are separate.
 
 `--member bob` is optional. If you pass it, the responder checks that the key acts as Bob in that project and refuses otherwise.
 
-The responder runs the normal runner in the project folder. It does not create a custom agent or a tool allowlist. With `--sandbox bwrap`, the same runner runs inside bwrap with the project at `/project` read only and the rest of your home hidden. Without the sandbox, the runner has its normal access, including shell and native file tools. That is the same as running the runner yourself.
+The responder speaks the Agent Client Protocol. It starts the chosen harness as an ACP server, creates a session in the project folder, sends the question, and streams the answer. It does not parse each harness's CLI output or flags.
 
-It verifies the token with `whoami` before answering anything. It polls the inbox, runs the runner in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
+The ACP client enforces a read only tool policy. It allows read, search and think. It denies edit, delete, move, execute, fetch and switch mode. This is a permission gate at the protocol level, not a prompt instruction. If a harness auto-approves a tool without asking, the client cannot block it. The sandbox is still the hard boundary.
 
-With `--sandbox bwrap`, the project is mounted read only at `/project` and the runner config is under `/sandbox-home`. Without the sandbox, the runner has its normal file access. Keep secrets out of the project folder either way.
+It verifies the token with `whoami` before answering anything. It polls the inbox, runs the ACP server in the project folder for each unanswered question, and posts the answer. It does not answer its own messages. A failed runner is retried up to `--max-attempts` times in one run, then skipped until restart. `--once` processes one batch and exits.
 
 The runner choices.
 
-1. `opencode` runs the normal OpenCode agent in the project folder. It was tested end to end.
-2. `claude` uses `--bare`, `--strict-mcp-config` and a tool denylist. It is implemented but not tested.
-3. `codex` uses `codex exec --sandbox read-only` in the project folder. It was tested end to end. Its shell can still read outside the project when the sandbox is off.
-4. `antigravity` uses `agy --sandbox --add-dir <folder>`. It was tested end to end without bwrap. Its native tools can still read outside the project when the sandbox is off. Inside bwrap it currently fails authentication because it needs the D-Bus session bus.
-5. `command` runs a JSON array you provide. The prompt is appended.
+1. `opencode` starts `opencode acp`. Tested end to end, including inside bwrap.
+2. `claude` starts `claude-agent-acp`. Install it with `npm install -g @agentclientprotocol/claude-agent-acp`. Not tested here.
+3. `hermes` starts `hermes acp`. Not tested here.
+4. `grok` starts `grok agent stdio`. Not tested here.
+5. `codex` starts `codex-acp`. Install it with `npm install -g @agentclientprotocol/codex-acp`. Not tested here.
+6. `antigravity` starts `agy acp`. Not tested here.
+7. `command` starts a custom ACP server from a JSON array.
 
-Token budgets default to 250000 per thread and 1000000 per person per day. Usage is recorded when the runner reports token counts, otherwise estimated from characters. Codex is token heavy. One live answer used about 71000 input tokens. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
+Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
+
+The model is configured in the harness. The responder does not choose a model.
 
 ### Linux sandbox
 
 On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, and a small writable sandbox home at `/sandbox-home`. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
 
-The runner's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini`. A runner with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
+The ACP server's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Claude mounts `~/.claude` and `~/.config/claude`. Hermes mounts `~/.hermes`. Grok mounts `~/.grok` and `~/.config/grok`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini` and `~/.config/antigravity`. An ACP server with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
 
-OpenCode normally talks to a shared background service. The responder passes `--standalone`, so its private server and tools run inside bwrap. Without that flag, the tools would run outside the sandbox. Codex `exec` runs in one process. Antigravity reads `~/.gemini` and `~/.config/antigravity/credential-user-scope`, then authenticates through the D-Bus session bus at `/run/user/1000/bus`. The sandbox does not mount the bus because that would expose your session keyring. So Antigravity still fails authentication inside bwrap. Use it without the sandbox until that is fixed.
+The ACP server runs inside bwrap. The ACP client runs outside and talks to it over stdio. OpenCode's ACP server was tested inside bwrap and its read tool could not see the real home. Antigravity's ACP server uses the same session bus auth, so expect the same authentication failure inside bwrap. It is untested. The other ACP servers were not tested here.
 
 The sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.
 
@@ -189,13 +194,14 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-There are 27 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the Codex, Antigravity, OpenCode and Claude command lines and parsers. The sandbox tests check the bubblewrap mount set and the real home boundary.
+There are 28 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, and a bubblewrap run that hides a secret in the real home. The install test checks the systemd unit and the private env file. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set and the real home boundary.
 
 Live checks.
 
-1. OpenCode ran inside bwrap and answered a real mailbox question from the project folder. A shell inside the sandbox could read `/project/README.md` but not a secret in the real home. Without the sandbox, OpenCode has its normal tools.
-2. Codex answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd` when the sandbox is off.
-3. Antigravity answered a mailbox question from the project folder. A separate check showed that its shell can read `/etc/passwd` when the sandbox is off.
+1. OpenCode ACP ran inside bwrap and answered a real mailbox question from the project folder. Its read tool could not see a secret in the real home.
+2. The ACP permission policy allows read, search and think, and denies execute, edit, delete, move, fetch and switch mode.
+3. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Their ACP launch commands come from their documentation.
+4. Antigravity ACP inside bwrap is untested. Its auth uses the session bus, so expect the same failure as its CLI.
 
 ## Deployment
 
@@ -308,11 +314,11 @@ There is no web inbox. The admin CLI reads the local database. Add a read-only w
 
 5. The database uses WAL and has foreign keys enabled. The current schema is version 3. A version 1 database migrates automatically on open. Old per project tokens become person tokens, so one person may end up with several. Revoke the extras with `token revoke`.
 
-6. The responder runs the normal runner in the project folder. It does not replace the runner's tools. With `--sandbox bwrap`, the project is mounted read only at `/project`, the runtime is read only, the runner config is under `/sandbox-home`, and the rest of the home is not mounted.
+6. The responder uses one ACP client for every built-in runner. It starts the harness's ACP server, creates a session in the project folder, and streams the answer. The ACP client enforces a read only permission policy. With `--sandbox bwrap`, the ACP server runs inside the sandbox and the ACP client stays outside.
 
 7. The responder verifies `whoami` against `--project` before it answers anything. `--member` is an optional extra check. The check is in `src/responder.js`.
 
-8. bwrap is Linux only. It is a filesystem and process boundary, not a network boundary. Codex and Antigravity can read their own mounted auth folders.
+8. bwrap is Linux only. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
 
 9. A thread stores a designated answerer, a recipient, and a next member. The responder answers only when it is the designated answerer and the next member. Replying flips the next member to the other participant.
 

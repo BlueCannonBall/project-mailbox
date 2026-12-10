@@ -10,6 +10,11 @@ const RUNNER_MOUNTS = {
     ['.cache/opencode', 'rw'],
     ['.config/opencode', 'ro'],
   ],
+  hermes: [['.hermes', 'rw']],
+  grok: [
+    ['.grok', 'rw'],
+    ['.config/grok', 'ro'],
+  ],
   codex: [['.codex', 'rw']],
   antigravity: [
     ['.gemini', 'rw'],

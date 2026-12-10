@@ -46,13 +46,12 @@ Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --name NAME            Project display name
   --display NAME         Person or member display name
-  --model PROVIDER/MODEL Model for the responder. Optional
   --project P            Project for respond
   --member M             Optional member name check for respond
   --folder DIR           Project folder the responder may read
-  --runner NAME          Responder runner. opencode, claude, codex, antigravity, or command. Default: opencode
+  --runner NAME          Responder runner. opencode, claude, hermes, grok, codex, antigravity, or command. Default: opencode
   --sandbox NAME         Runner sandbox. none or bwrap. Default: none
-  --command JSON         JSON array for a custom runner. The prompt is appended
+  --command JSON         JSON array for a custom ACP server command
   --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
   --url URL              Mailbox MCP endpoint. Default: MAILBOX_URL or http://127.0.0.1:8787/mcp
   --interval N           Seconds between inbox polls. Default: 10
@@ -199,7 +198,6 @@ async function main() {
       db: { type: 'string' },
       name: { type: 'string' },
       display: { type: 'string' },
-      model: { type: 'string' },
       project: { type: 'string' },
       member: { type: 'string' },
       folder: { type: 'string' },
@@ -291,7 +289,6 @@ async function main() {
       folder: values.folder,
       url: values.url,
       member: values.member,
-      model: values.model,
       runner: values.runner ?? 'opencode',
       sandbox: values.sandbox ?? 'none',
       name: values['unit-name'],
@@ -334,7 +331,6 @@ async function main() {
       folder: values.folder,
       runner: values.runner ?? 'opencode',
       sandbox: values.sandbox ?? 'none',
-      model: values.model,
       command: customCommand,
       intervalMs: numberOption(values.interval, 10) * 1000,
       timeoutMs: numberOption(values.timeout, 180) * 1000,

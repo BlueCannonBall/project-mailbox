@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { MailboxError } from './errors.js';
+import { buildAcpCommand, runAcp } from './acp-runner.js';
 import {
   assertBwrapAvailable,
   buildBwrapArgs,
@@ -30,113 +31,10 @@ function estimateTokens(text) {
   return Math.max(1, Math.ceil(String(text ?? '').length / 4));
 }
 
-function parseOpencodeJsonl(stdout, prompt) {
-  const texts = [];
-  let inputTokens = 0;
-  let outputTokens = 0;
-
-  for (const line of stdout.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line);
-      if (event.type === 'text' && event.part?.type === 'text' && event.part.text) {
-        texts.push(event.part.text);
-      }
-      if (event.type === 'step_finish' && event.part?.tokens) {
-        inputTokens += Number(event.part.tokens.input) || 0;
-        outputTokens +=
-          (Number(event.part.tokens.output) || 0) + (Number(event.part.tokens.reasoning) || 0);
-      }
-    } catch {
-      // Ignore non JSON lines that the runner may print.
-    }
-  }
-
-  const text = texts.join('\n').trim();
-  return {
-    text,
-    inputTokens: inputTokens || estimateTokens(prompt),
-    outputTokens: outputTokens || estimateTokens(text),
-  };
-}
-
-function parseClaudeJson(stdout, prompt) {
-  let text = stdout.trim();
-  let inputTokens = 0;
-  let outputTokens = 0;
-
-  try {
-    const parsed = JSON.parse(stdout);
-    if (typeof parsed.result === 'string') text = parsed.result.trim();
-    else if (typeof parsed.text === 'string') text = parsed.text.trim();
-    inputTokens = Number(parsed.usage?.input_tokens) || 0;
-    outputTokens = Number(parsed.usage?.output_tokens) || 0;
-  } catch {
-    // Fall through to plain text.
-  }
-
-  return {
-    text,
-    inputTokens: inputTokens || estimateTokens(prompt),
-    outputTokens: outputTokens || estimateTokens(text),
-  };
-}
-
-function parseCodexJsonl(stdout, prompt) {
-  const texts = [];
-  let inputTokens = 0;
-  let outputTokens = 0;
-
-  for (const line of stdout.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line);
-      if (
-        event.type === 'item.completed' &&
-        event.item?.type === 'agent_message' &&
-        event.item.text
-      ) {
-        texts.push(event.item.text);
-      }
-      if (event.type === 'turn.completed' && event.usage) {
-        inputTokens += Number(event.usage.input_tokens) || 0;
-        outputTokens +=
-          (Number(event.usage.output_tokens) || 0) +
-          (Number(event.usage.reasoning_output_tokens) || 0);
-      }
-    } catch {
-      // Ignore non JSON lines that the runner may print.
-    }
-  }
-
-  const text = texts.join('\n').trim();
-  return {
-    text,
-    inputTokens: inputTokens || estimateTokens(prompt),
-    outputTokens: outputTokens || estimateTokens(text),
-  };
-}
-
-function parseAntigravityJson(stdout, prompt) {
-  let text = stdout.trim();
-  let inputTokens = 0;
-  let outputTokens = 0;
-
-  try {
-    const parsed = JSON.parse(stdout);
-    if (typeof parsed.response === 'string') text = parsed.response.trim();
-    inputTokens = Number(parsed.usage?.input_tokens) || 0;
-    outputTokens =
-      (Number(parsed.usage?.output_tokens) || 0) + (Number(parsed.usage?.thinking_tokens) || 0);
-  } catch {
-    // Fall through to plain text.
-  }
-
-  return {
-    text,
-    inputTokens: inputTokens || estimateTokens(prompt),
-    outputTokens: outputTokens || estimateTokens(text),
-  };
+function childEnv() {
+  const env = { ...process.env };
+  delete env.MAILBOX_TOKEN;
+  return env;
 }
 
 function parsePlain(stdout, prompt) {
@@ -148,71 +46,15 @@ function parsePlain(stdout, prompt) {
   };
 }
 
-export function buildInvocation({ runner, command, prompt, model, folder }) {
-  if (runner === 'opencode') {
-    const args = ['run', '--standalone', '--format', 'json', '--auto'];
-    if (model) args.push('--model', model);
-    args.push(prompt);
-    return { command: 'opencode', args, parse: parseOpencodeJsonl };
+export function buildInvocation({ command, prompt }) {
+  if (!Array.isArray(command) || command.length === 0) {
+    throw new Error('--command must be a non empty JSON array');
   }
-
-  if (runner === 'claude') {
-    return {
-      command: 'claude',
-      args: [
-        '-p',
-        '--output-format',
-        'json',
-        '--bare',
-        '--strict-mcp-config',
-        '--allowedTools',
-        'Read,Grep,Glob',
-        '--disallowedTools',
-        'Bash,Edit,Write,WebFetch,WebSearch',
-        prompt,
-      ],
-      parse: parseClaudeJson,
-    };
-  }
-
-  if (runner === 'codex') {
-    if (!folder) throw new Error('codex runner needs the project folder');
-    const args = [
-      'exec',
-      '--json',
-      '--skip-git-repo-check',
-      '--sandbox',
-      'read-only',
-      '-c',
-      'approval_policy="never"',
-      '-C',
-      folder,
-    ];
-    if (model) args.push('-m', model);
-    args.push(prompt);
-    return { command: 'codex', args, parse: parseCodexJsonl };
-  }
-
-  if (runner === 'antigravity' || runner === 'agy') {
-    if (!folder) throw new Error('antigravity runner needs the project folder');
-    const args = ['--output-format', 'json', '--sandbox', '--add-dir', folder];
-    if (model) args.push('--model', model);
-    args.push(`--print=${prompt}`);
-    return { command: 'agy', args, parse: parseAntigravityJson };
-  }
-
-  if (runner === 'command') {
-    if (!Array.isArray(command) || command.length === 0) {
-      throw new Error('--command must be a non empty JSON array');
-    }
-    return {
-      command: command[0],
-      args: [...command.slice(1), prompt],
-      parse: parsePlain,
-    };
-  }
-
-  throw new Error(`unknown runner ${runner}`);
+  return {
+    command: command[0],
+    args: [...command.slice(1), prompt],
+    parse: parsePlain,
+  };
 }
 
 function runProcess({ command, args, cwd, timeoutMs, env }) {
@@ -295,7 +137,6 @@ async function answerThread({
   project,
   member,
   runner,
-  model,
   command,
   timeoutMs,
   maxAttempts,
@@ -376,13 +217,6 @@ async function answerThread({
     }
 
     const prompt = buildPrompt({ project, member, thread: thread.thread, messages, latestPeer });
-    const invocation = buildInvocation({
-      runner,
-      command,
-      prompt,
-      model,
-      folder: sandboxProject,
-    });
 
     log(logger, 'answer_start', {
       thread_id: thread.thread.id,
@@ -391,37 +225,71 @@ async function answerThread({
       sandbox,
     });
 
-    let commandToRun = invocation.command;
-    let argsToRun = invocation.args;
-    let envToRun = process.env;
-
-    if (sandbox === 'bwrap') {
-      const insideEnv = sandboxEnv({
-        OPENCODE_CONFIG_CONTENT: '{"snapshots":false}',
-      });
-      const bwrapArgs = buildBwrapArgs({
-        project: folder,
-        sandboxHome,
-        env: insideEnv,
-      });
-      commandToRun = 'bwrap';
-      argsToRun = [...bwrapArgs, invocation.command, ...invocation.args];
-    }
-
     let result;
     try {
-      const { stdout, stderr } = await runProcess({
-        command: commandToRun,
-        args: argsToRun,
-        cwd: sandbox === 'bwrap' ? folder : sandboxProject,
-        timeoutMs,
-        env: envToRun,
-      });
-      const parsed = invocation.parse(stdout, prompt);
-      if (!parsed.text) {
-        throw new Error(`runner produced no answer${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ''}`);
+      if (runner === 'command') {
+        const invocation = buildInvocation({ command, prompt });
+        let commandToRun = invocation.command;
+        let argsToRun = invocation.args;
+
+        if (sandbox === 'bwrap') {
+          const insideEnv = sandboxEnv({
+            OPENCODE_CONFIG_CONTENT: '{"snapshots":false}',
+          });
+          const bwrapArgs = buildBwrapArgs({
+            project: folder,
+            sandboxHome,
+            env: insideEnv,
+          });
+          commandToRun = 'bwrap';
+          argsToRun = [...bwrapArgs, invocation.command, ...invocation.args];
+        }
+
+        const { stdout, stderr } = await runProcess({
+          command: commandToRun,
+          args: argsToRun,
+          cwd: sandbox === 'bwrap' ? folder : sandboxProject,
+          timeoutMs,
+          env: childEnv(),
+        });
+        const parsed = invocation.parse(stdout, prompt);
+        if (!parsed.text) {
+          throw new Error(
+            `runner produced no answer${stderr.trim() ? `: ${stderr.trim().slice(-500)}` : ''}`
+          );
+        }
+        result = parsed;
+      } else {
+        const acp = buildAcpCommand({ runner, command });
+        let commandToRun = acp.command;
+        let argsToRun = acp.args;
+
+        if (sandbox === 'bwrap') {
+          const insideEnv = sandboxEnv({
+            OPENCODE_CONFIG_CONTENT: '{"snapshots":false}',
+          });
+          const bwrapArgs = buildBwrapArgs({
+            project: folder,
+            sandboxHome,
+            env: insideEnv,
+          });
+          commandToRun = 'bwrap';
+          argsToRun = [...bwrapArgs, acp.command, ...acp.args];
+        }
+
+        result = await runAcp({
+          command: commandToRun,
+          args: argsToRun,
+          processCwd: sandbox === 'bwrap' ? folder : sandboxProject,
+          sessionCwd: sandboxProject,
+          prompt,
+          timeoutMs,
+          env: process.env,
+        });
+        if (!result.text) {
+          throw new Error('ACP runner produced no answer');
+        }
       }
-      result = parsed;
     } catch (error) {
       attempts.set(attemptKey, attemptCount + 1);
       log(logger, 'answer_error', {
@@ -439,8 +307,6 @@ async function answerThread({
       input_tokens: result.inputTokens,
       output_tokens: result.outputTokens,
     };
-    if (model) replyArgs.model = model;
-
     const reply = await client.callTool({ name: 'reply', arguments: replyArgs });
     if (reply.isError) {
       log(logger, 'reply_error', {
@@ -472,7 +338,6 @@ export async function runResponder({
   member,
   folder,
   runner = 'opencode',
-  model,
   command,
   sandbox = 'none',
   home,
@@ -545,7 +410,6 @@ export async function runResponder({
         project,
         member: identity.member,
         runner,
-        model,
         command,
         timeoutMs,
         maxAttempts,

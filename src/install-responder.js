@@ -18,7 +18,6 @@ export function installResponder({
   folder,
   url,
   member,
-  model,
   runner = 'opencode',
   sandbox = 'none',
   name,
@@ -72,7 +71,6 @@ export function installResponder({
     runner,
   ];
   if (member) args.push('--member', member);
-  if (model) args.push('--model', model);
   if (sandbox && sandbox !== 'none') args.push('--sandbox', sandbox);
 
   const unit = `[Unit]
