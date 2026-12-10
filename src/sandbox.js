@@ -67,6 +67,7 @@ export function assertBwrapAvailable() {
 export function prepareSandboxHome({ runner, home = homedir() }) {
   const root = mkdtempSync(join(tmpdir(), 'project-mailbox-sandbox-'));
   const mounts = [];
+  const env = {};
 
   for (const [relative, mode] of RUNNER_MOUNTS[runner] ?? []) {
     const source = join(home, relative);
@@ -79,9 +80,18 @@ export function prepareSandboxHome({ runner, home = homedir() }) {
     });
   }
 
+  if (runner === 'opencode') {
+    // OpenCode archives projects whose worktree directory it cannot see.
+    // Inside the sandbox it cannot see any host worktree, so it must never
+    // open the real database. Keep its database in the sandbox home instead.
+    mkdirSync(join(root, 'opencode-db'), { recursive: true });
+    env.OPENCODE_DB = '/sandbox-home/opencode-db/responder.db';
+  }
+
   return {
     path: root,
     mounts,
+    env,
     cleanup() {
       rmSync(root, { recursive: true, force: true });
     },

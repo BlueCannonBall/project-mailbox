@@ -265,14 +265,14 @@ async function answerThread({
         let commandToRun = acp.command;
         let argsToRun = acp.args;
         const acpEnv = { ...process.env };
-        if (runner === 'opencode' && opencodeDb) {
+        if (sandbox !== 'bwrap' && runner === 'opencode' && opencodeDb) {
           acpEnv.OPENCODE_DB = opencodeDb;
         }
 
         if (sandbox === 'bwrap') {
           const insideEnv = sandboxEnv({
             OPENCODE_CONFIG_CONTENT: '{"snapshots":false}',
-            ...(runner === 'opencode' && opencodeDb ? { OPENCODE_DB: opencodeDb } : {}),
+            ...sandboxHome.env,
           });
           const bwrapArgs = buildBwrapArgs({
             project: folder,

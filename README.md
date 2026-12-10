@@ -160,7 +160,9 @@ The runner choices.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
-OpenCode responder sessions go to `responder.db` under the OpenCode data directory, not your normal `opencode.db`. They do not appear in your session list. Change the path with `--opencode-db`.
+OpenCode responder sessions never use your normal `opencode.db`. Without bwrap, they go to `responder.db` under the OpenCode data directory. Change that path with `--opencode-db`. With `--sandbox bwrap`, the database is always `/sandbox-home/opencode-db/responder.db` inside the sandbox and is removed with it.
+
+That isolation matters. OpenCode's hourly project sweep archives a project when its worktree directory is not visible. A sandboxed OpenCode cannot see any host worktree, so if it opened your real database it would archive your real projects. Keeping its database inside the sandbox means the sweep can only touch its own records.
 
 The model is configured in the harness. The responder does not choose a model.
 

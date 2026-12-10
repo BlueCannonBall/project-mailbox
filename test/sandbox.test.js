@@ -24,6 +24,8 @@ test('prepareSandboxHome creates only the runner mount points', () => {
       ['/sandbox-home/.local/share/opencode', '/sandbox-home/.config/opencode']
     );
     assert.ok(!sandboxHome.mounts.some((mount) => mount.source.includes('.ssh')));
+    assert.equal(sandboxHome.env.OPENCODE_DB, '/sandbox-home/opencode-db/responder.db');
+    assert.ok(existsSync(join(sandboxHome.path, 'opencode-db')));
   } finally {
     sandboxHome.cleanup();
     rmSync(root, { recursive: true, force: true });

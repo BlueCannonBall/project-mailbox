@@ -50,7 +50,7 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 17. OpenCode's ACP server was tested inside bwrap. Its read tool could not see the real home. The other ACP servers were not tested inside bwrap.
 18. Antigravity's ACP server is untested inside bwrap. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount, so expect the same failure as its CLI.
 19. The ACP server must not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
-20. OpenCode responder sessions must use a separate database (`OPENCODE_DB`, default `responder.db`) so they do not appear in the user's normal session list.
+20. OpenCode responder sessions must use a separate database (`OPENCODE_DB`, default `responder.db`) so they do not appear in the user's normal session list. Under bwrap the database must live under `/sandbox-home/opencode-db`, because OpenCode's project sweep archives projects whose worktree it cannot see. Sharing the real database would archive the user's real projects.
 
 ## Testing
 
