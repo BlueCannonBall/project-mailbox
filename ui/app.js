@@ -141,7 +141,7 @@ async function renderProjects() {
         <h2>Add project</h2>
         <form id="project-form" class="stack">
           <label>Slug <input name="slug" placeholder="alpha.io" required pattern="[a-z0-9][a-z0-9._-]*"></label>
-          <label>Name <input name="name" placeholder="Alpha"></label>
+          <label>Display name <input name="name" placeholder="Alpha"></label>
           <button class="primary" type="submit">Add project</button>
         </form>
       </article>
@@ -153,20 +153,15 @@ async function renderProjects() {
             : people.length === 0
               ? '<div class="empty"><p>Add a person first.</p><a class="button" href="#people">Add a person</a></div>'
               : `<form id="member-form" class="stack">
-                  <label>Project <select name="project" required>${projects
+                  <label>Project <select id="member-project" name="project" required>${projects
                     .map(
                       (project) =>
                         `<option value="${escapeHtml(project.slug)}">${escapeHtml(project.slug)}</option>`
                     )
                     .join('')}</select></label>
-                  <label>Person <select name="person" required>${people
-                    .map(
-                      (person) =>
-                        `<option value="${escapeHtml(person.name)}">${escapeHtml(person.display_name)} (${escapeHtml(person.name)})</option>`
-                    )
-                    .join('')}</select></label>
-                  <label>Display name <input name="displayName" placeholder="Optional"></label>
-                  <button class="primary" type="submit">Add member</button>
+                  <label>Person <select id="member-person" name="person" required></select></label>
+                  <p class="muted">A member is a person inside this project. The person's display name is used.</p>
+                  <button class="primary" type="submit" id="member-submit">Add member</button>
                 </form>`
         }
       </article>
@@ -187,11 +182,11 @@ async function renderProjects() {
           ${
             project.members.length === 0
               ? '<p class="muted">No members.</p>'
-              : `<table><thead><tr><th>Name</th><th>Person</th><th>Display</th></tr></thead><tbody>
+              : `<table><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
                   ${project.members
                     .map(
                       (member) =>
-                        `<tr><td>${escapeHtml(member.name)}</td><td>${escapeHtml(member.person_name)}</td><td>${escapeHtml(member.display_name)}</td></tr>`
+                        `<tr><td>${escapeHtml(member.person_name)}</td><td>${escapeHtml(member.person_display)}</td></tr>`
                     )
                     .join('')}
                 </tbody></table>`
@@ -232,6 +227,36 @@ async function renderProjects() {
     }
   });
 
+  const memberProject = document.getElementById('member-project');
+  const memberPerson = document.getElementById('member-person');
+  const memberSubmit = document.getElementById('member-submit');
+  if (memberProject && memberPerson && memberSubmit) {
+    const updateMemberPeople = () => {
+      const project = projects.find((item) => item.slug === memberProject.value);
+      const taken = new Set(
+        (project?.members ?? []).map((member) => member.person_name)
+      );
+      const available = people.filter((person) => !taken.has(person.name));
+      if (available.length === 0) {
+        memberPerson.innerHTML =
+          '<option value="">Everyone is already a member</option>';
+        memberPerson.disabled = true;
+        memberSubmit.disabled = true;
+      } else {
+        memberPerson.innerHTML = available
+          .map(
+            (person) =>
+              `<option value="${escapeHtml(person.name)}">${escapeHtml(person.display_name)} (${escapeHtml(person.name)})</option>`
+          )
+          .join('');
+        memberPerson.disabled = false;
+        memberSubmit.disabled = false;
+      }
+    };
+    memberProject.addEventListener('change', updateMemberPeople);
+    updateMemberPeople();
+  }
+
   const memberForm = document.getElementById('member-form');
   if (memberForm) {
     memberForm.addEventListener('submit', async (event) => {
@@ -243,7 +268,6 @@ async function renderProjects() {
           body: JSON.stringify({
             project: form.get('project'),
             person: form.get('person'),
-            displayName: form.get('displayName') || undefined,
           }),
         });
         showToast('Member added', 'ok');
@@ -269,7 +293,7 @@ async function renderPeople() {
       <article class="card">
         <h2>Add person</h2>
         <form id="person-form" class="stack">
-          <label>Name <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._-]*"></label>
+          <label>Handle <input name="name" placeholder="alice" required pattern="[a-z0-9][a-z0-9._-]*"></label>
           <label>Display name <input name="displayName" placeholder="Alice"></label>
           <button class="primary" type="submit">Add person</button>
         </form>
