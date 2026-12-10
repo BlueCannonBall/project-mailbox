@@ -160,7 +160,7 @@ The runner choices.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
-Without bwrap, OpenCode responder sessions go to `responder.db` under the OpenCode data directory, not your normal `opencode.db`. The responder sets `OPENCODE_DB=responder.db` for that case. There is no flag for it.
+Every ACP answer is followed by `session/delete`, so the responder session is removed from the harness session store after it runs. Without bwrap, an OpenCode session can appear briefly in your normal list while the answer is being produced. The client ignores a delete failure for a harness that does not implement it.
 
 With `--sandbox bwrap`, every harness state directory is mounted through a temporary overlay. The harness reads its real auth and config, but every write goes to a tmpfs and is discarded with the sandbox. No harness can modify its real state. That protects the real OpenCode database from its project sweep, and it gives the same protection to every other harness without a database flag for each one.
 

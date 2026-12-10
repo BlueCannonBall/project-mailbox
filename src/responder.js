@@ -263,10 +263,6 @@ async function answerThread({
         const acp = buildAcpCommand({ runner, command });
         let commandToRun = acp.command;
         let argsToRun = acp.args;
-        const acpEnv = { ...process.env };
-        if (sandbox !== 'bwrap' && runner === 'opencode') {
-          acpEnv.OPENCODE_DB = 'responder.db';
-        }
 
         if (sandbox === 'bwrap') {
           const insideEnv = sandboxEnv({
@@ -288,7 +284,7 @@ async function answerThread({
           sessionCwd: sandboxProject,
           prompt,
           timeoutMs,
-          env: acpEnv,
+          env: process.env,
         });
         if (!result.text) {
           throw new Error('ACP runner produced no answer');
