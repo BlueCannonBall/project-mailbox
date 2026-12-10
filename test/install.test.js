@@ -46,6 +46,7 @@ test('install-responder writes a systemd unit, config and env file', () => {
 
     const unit = readFileSync(result.unitPath, 'utf8');
     assert.match(unit, /ExecStart=/);
+    assert.match(unit, /bin\/responder\.js/);
     assert.match(unit, /"--config"/);
     assert.match(unit, new RegExp(`EnvironmentFile=${result.envPath}`));
     assert.doesNotMatch(unit, /--opencode-db/);

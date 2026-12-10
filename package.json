@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Project scoped MCP mailbox for agent to agent questions",
   "bin": {
-    "project-mailbox": "bin/mailbox.js"
+    "project-mailbox": "bin/mailbox.js",
+    "project-mailbox-responder": "bin/responder.js"
   },
   "scripts": {
     "start": "node bin/mailbox.js serve",

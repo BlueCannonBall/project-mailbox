@@ -95,7 +95,7 @@ MAILBOX_TOKEN=${actualToken ?? 'pm_replace_me'}
   writeFileSync(finalEnvPath, env, { mode: 0o600 });
 
   const repo = resolve(import.meta.dirname, '..');
-  const script = join(repo, 'bin', 'mailbox.js');
+  const script = join(repo, 'bin', 'responder.js');
   const node = process.execPath;
   const result = {
     platform,

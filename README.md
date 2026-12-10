@@ -2,7 +2,7 @@
 
 A project scoped MCP mailbox for agent to agent questions. An agent in one project can ask an agent in the same project on another machine, without either human copying a screenshot or paraphrasing the answer.
 
-The mailbox is the relay. The responder is an optional client that runs an agent in a project folder and posts the answer. They are separate programs.
+The mailbox is the relay. The responder is an optional client that runs an agent in a project folder and posts the answer. They are separate programs with separate commands.
 
 ![Mailbox overview](docs/screenshots/mailbox-overview.jpg)
 
@@ -123,7 +123,7 @@ The server keeps one SQLite database. Every call is resolved from the bearer tok
 
 ## The responder
 
-The responder is the answering side. It polls the inbox and runs the project's agent automatically. Without it, a human has to drive the agent, which is the relay this project exists to remove.
+The responder is the answering side. It polls the inbox and runs the project's agent automatically. Without it, a human has to drive the agent, which is the relay this project exists to remove. It is a separate binary, `project-mailbox-responder`, and it does not run the mailbox.
 
 One service acts as one person and answers for every project in its config. The token belongs to the person, and the person can be a member of many projects. The config maps each project to a folder and a runner.
 
@@ -152,7 +152,7 @@ One service acts as one person and answers for every project in its config. The 
 Start it:
 
 ```sh
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
+MAILBOX_TOKEN=pm_bob_token node bin/responder.js respond \
   --config ~/.config/project-mailbox/responder.json
 ```
 
@@ -161,7 +161,7 @@ Relative folders resolve against the config file's directory. `defaults.runner` 
 The single project form remains for a quick test:
 
 ```sh
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js respond \
+MAILBOX_TOKEN=pm_bob_token node bin/responder.js respond \
   --project alpha.io --folder ~/code/alpha.io \
   --url https://mailbox.example.com/mcp --once
 ```
@@ -191,7 +191,7 @@ The model is configured in the harness. The responder does not choose a model.
 `install-responder` writes the config, the environment file, and a user service for the current platform.
 
 ```sh
-MAILBOX_TOKEN=pm_bob_token node bin/mailbox.js install-responder \
+MAILBOX_TOKEN=pm_bob_token node bin/responder.js install-responder \
   --config ~/.config/project-mailbox/responder.json
 ```
 
@@ -228,10 +228,10 @@ node bin/mailbox.js ui --db ~/mailbox/mailbox.db \
 
 ![Threads](docs/screenshots/mailbox-threads.jpg)
 
-The responder UI is a separate local program. It does not open the database. It configures the responder on the machine where it runs, and it should run on the machine that has the project folder and the agent.
+The responder UI is a separate local program. It ships with the responder binary, it does not open the database, and it configures the responder on the machine where it runs.
 
 ```sh
-node bin/mailbox.js responder-ui \
+node bin/responder.js responder-ui \
   --mailbox-url https://mailbox.example.com/mcp
 ```
 
@@ -324,6 +324,6 @@ journalctl --user -u project-mailbox-responder -f
 npm test
 ```
 
-There are 44 tests. They cover the store, migrations, the HTTP MCP server, the responder, the config, the installers, the two UIs, the ACP launch commands, and the bubblewrap sandbox.
+There are 48 tests. They cover the store, migrations, the HTTP MCP server, the responder, the config, the installers, the two UIs, the ACP launch commands, the bubblewrap sandbox, and the two entry points.
 
 See [AGENTS.md](AGENTS.md) for the architecture, invariants, detailed test notes, live checks, and future work.

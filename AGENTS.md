@@ -11,13 +11,13 @@ node bin/mailbox.js person add alice --display Alice
 node bin/mailbox.js project add alpha.io --name Alpha
 node bin/mailbox.js member add alpha.io alice
 node bin/mailbox.js token issue alice
-MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --config ~/.config/project-mailbox/responder.json
-MAILBOX_TOKEN=pm_... node bin/mailbox.js respond --project alpha.io --folder ~/code/alpha.io
+MAILBOX_TOKEN=pm_... node bin/responder.js respond --config ~/.config/project-mailbox/responder.json
+MAILBOX_TOKEN=pm_... node bin/responder.js respond --project alpha.io --folder ~/code/alpha.io
 node bin/mailbox.js status alpha.io
-MAILBOX_TOKEN=pm_... node bin/mailbox.js install-responder --config ~/.config/project-mailbox/responder.json
+MAILBOX_TOKEN=pm_... node bin/responder.js install-responder --config ~/.config/project-mailbox/responder.json
 node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 node bin/mailbox.js ui --db ./mailbox.db --mailbox-url https://mailbox.example.com/mcp
-node bin/mailbox.js responder-ui --mailbox-url https://mailbox.example.com/mcp
+node bin/responder.js responder-ui --mailbox-url https://mailbox.example.com/mcp
 ```
 
 ## Architecture
@@ -35,7 +35,9 @@ node bin/mailbox.js responder-ui --mailbox-url https://mailbox.example.com/mcp
 - `src/responder-ui-server.js` is the separate responder UI server. `responder-ui/` is its browser frontend. It does not open the database. It configures a responder on the machine running it, not a remote control.
 - `src/ui-common.js` is the shared local UI HTTP plumbing: JSON responses, static files, cookies, loopback binding and listen/close. Both UI servers use it.
 - `ui/common.js` is the shared frontend helper module: escaping, badges, toasts, fetch, page headers and theme toggle. Both UI frontends use it.
-- `bin/mailbox.js` is the admin CLI and server entrypoint.
+- `src/cli.js` holds the shared option parsing, positive number parsing and top level error handler for both entry points.
+- `bin/mailbox.js` is the mailbox entry point: init, people, projects, members, tokens, status, log, serve and the mailbox UI.
+- `bin/responder.js` is the responder entry point: respond, install-responder and the responder UI. It never serves the mailbox or runs the admin commands.
 
 ## Invariants
 
@@ -62,10 +64,11 @@ node bin/mailbox.js responder-ui --mailbox-url https://mailbox.example.com/mcp
 21. The HTTP endpoint is stateless. `createMcpHandler` builds a fresh MCP server per request from the authenticated identity.
 22. The database uses WAL, foreign keys and schema version 4. A version 1 database migrates on open. Version 4 drops the per project member display name, so a member uses the person display name.
 23. The mailbox UI binds to loopback, requires a random cookie token, and reads the SQLite database directly. It does not use the MCP endpoint. The responder UI does not open the database.
+24. The mailbox and the responder have separate entry points. `bin/mailbox.js` runs the relay, the admin commands and the mailbox UI. `bin/responder.js` runs respond, install-responder and the responder UI. A command belongs to one entry point only. Shared argument helpers live in `src/cli.js`.
 
 ## Testing
 
-`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 4 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the mailbox UI server and exercises people, projects and tokens. `test/responder-ui.test.js` starts the separate responder UI server and checks config saving and token validation. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 4 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the mailbox UI server and exercises people, projects and tokens. `test/responder-ui.test.js` starts the separate responder UI server and checks config saving and token validation. `test/cli.test.js` checks that each entry point exposes only its own commands and that an unknown command creates no database. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
 
 OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. Codex ACP answered plain and inside bwrap. Antigravity ACP answered plain and failed inside bwrap with `Authentication required`. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
 

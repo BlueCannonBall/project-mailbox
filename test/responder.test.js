@@ -252,7 +252,7 @@ test('the respond CLI wires the token, identity, URL and custom runner', async (
     const command = [process.execPath, '-e', "process.stdout.write('CLI runner answer')"];
     await runCli(
       [
-        'bin/mailbox.js',
+        'bin/responder.js',
         'respond',
         '--project',
         'alpha.io',
