@@ -63,14 +63,14 @@ async function renderOverview() {
       ${
         data.projects.length === 0
           ? '<div class="empty"><p>No projects yet.</p><a class="button" href="#projects">Add the first project</a></div>'
-          : `<table><thead><tr><th>Project</th><th>Members</th><th>Open</th><th>Waiting</th></tr></thead><tbody>
+          : `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Members</th><th>Open</th><th>Waiting</th></tr></thead><tbody>
               ${data.projects
                 .map(
                   (project) =>
                     `<tr><td><a href="#projects">${escapeHtml(project.slug)}</a></td><td>${project.members}</td><td>${project.open_threads}</td><td>${project.waiting_threads}</td></tr>`
                 )
                 .join('')}
-            </tbody></table>`
+            </tbody></table></div>`
       }
     </section>
   `;
@@ -140,20 +140,20 @@ async function renderProjects() {
           ${
             project.members.length === 0
               ? '<p class="muted">No members.</p>'
-              : `<table><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
+              : `<div class="table-wrap"><table><thead><tr><th>Person</th><th>Display</th></tr></thead><tbody>
                   ${project.members
                     .map(
                       (member) =>
                         `<tr><td>${escapeHtml(member.person_name)}</td><td>${escapeHtml(member.person_display)}</td></tr>`
                     )
                     .join('')}
-                </tbody></table>`
+                </tbody></table></div>`
           }
           <h3>Recent threads</h3>
           ${
             project.threads.length === 0
               ? '<p class="muted">No threads.</p>'
-              : `<table><thead><tr><th>#</th><th>Subject</th><th>Status</th><th>Waiting for</th></tr></thead><tbody>
+              : `<div class="table-wrap"><table><thead><tr><th>#</th><th>Subject</th><th>Status</th><th>Waiting for</th></tr></thead><tbody>
                   ${project.threads
                     .slice(0, 8)
                     .map(
@@ -161,7 +161,7 @@ async function renderProjects() {
                         `<tr><td>${thread.id}</td><td>${escapeHtml(thread.subject)}</td><td>${badge(thread.status, thread.status === 'open' ? 'ok' : '')}</td><td>${escapeHtml(thread.waiting_for ?? '')}</td></tr>`
                     )
                     .join('')}
-                </tbody></table>`
+                </tbody></table></div>`
           }
         </article>`
               )
@@ -279,14 +279,14 @@ async function renderPeople() {
       ${
         tokens.length === 0
           ? '<div class="empty"><p>No tokens yet.</p></div>'
-          : `<table><thead><tr><th>Id</th><th>Prefix</th><th>Person</th><th>Created</th><th>Last used</th><th>State</th><th></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table><thead><tr><th>Id</th><th>Prefix</th><th>Person</th><th>Created</th><th>Last used</th><th>State</th><th></th></tr></thead><tbody>
               ${tokens
                 .map(
                   (token) =>
                     `<tr><td>${token.id}</td><td><code>${escapeHtml(token.token_prefix)}</code></td><td>${escapeHtml(token.person)}</td><td>${escapeHtml(token.created_at)}</td><td>${escapeHtml(token.last_used_at ?? '-')}</td><td>${token.revoked_at ? badge('revoked', 'error') : badge('active', 'ok')}</td><td>${token.revoked_at ? '' : `<button class="small danger" data-revoke="${token.id}">Revoke</button>`}</td></tr>`
                 )
                 .join('')}
-            </tbody></table>`
+            </tbody></table></div>`
       }
     </section>
   `;

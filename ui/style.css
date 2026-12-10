@@ -244,6 +244,8 @@ button.primary:disabled {
 }
 
 table { border-collapse: collapse; font-size: 14px; width: 100%; }
+.table-wrap { overflow-x: auto; }
+.table-wrap th, .table-wrap td { white-space: nowrap; }
 th {
   color: var(--muted);
   font-size: 11.5px;
