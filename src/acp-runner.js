@@ -87,6 +87,16 @@ export async function runAcp({
         const promptPromise = session.prompt(prompt);
         const text = await session.readText();
         const response = await promptPromise;
+
+        let sessionDeleted = false;
+        try {
+          await ctx.request(methods.agent.session.delete, {
+            sessionId: session.sessionId,
+          });
+          sessionDeleted = true;
+        } catch {
+          // Not every ACP server implements session/delete.
+        }
         session.dispose();
 
         const usage = response.usage ?? {};
@@ -95,6 +105,7 @@ export async function runAcp({
           inputTokens: Number(usage.inputTokens) || 0,
           outputTokens:
             (Number(usage.outputTokens) || 0) + (Number(usage.thoughtTokens) || 0),
+          sessionDeleted,
         };
       }),
       timeout,
