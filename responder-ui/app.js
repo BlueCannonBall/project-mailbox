@@ -22,40 +22,44 @@ async function render() {
       The mailbox is a separate program on another machine. This page only configures the responder on this machine.
     </div>
     <form id="responder-form" class="form-page">
-      <section class="grid two top">
-        <article class="card">
-          <div class="row between">
-            <div>
-              <h2>Service</h2>
-              <p class="muted">${escapeHtml(status.unitPath ?? '')}</p>
-              <p class="muted">Config ${escapeHtml(data.configPath ?? '')}</p>
-              <p class="muted">Env ${escapeHtml(data.envPath ?? '')}</p>
-            </div>
-            ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
+      <section class="card">
+        <div class="row between card-header">
+          <div>
+            <h2>Service</h2>
+            <p class="muted">${escapeHtml(status.unitName ?? 'project-mailbox-responder')}</p>
           </div>
-          <div class="row">
-            <button type="button" class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
-            <button type="button" class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
-            <button type="button" class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
-            <button type="button" class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
-          </div>
-          <pre id="action-output" class="output"></pre>
-          ${
-            status.installed && !status.active
-              ? `<pre class="output">systemctl --user daemon-reload
+          ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
+        </div>
+        <div class="row">
+          <button type="button" class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
+          <button type="button" class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
+          <button type="button" class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
+          <button type="button" class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
+        </div>
+        <details class="paths">
+          <summary>Paths</summary>
+          <p class="muted">Unit ${escapeHtml(status.unitPath ?? '')}</p>
+          <p class="muted">Config ${escapeHtml(data.configPath ?? '')}</p>
+          <p class="muted">Env ${escapeHtml(data.envPath ?? '')}</p>
+        </details>
+        <pre id="action-output" class="output"></pre>
+        ${
+          status.installed && !status.active
+            ? `<pre class="output">systemctl --user daemon-reload
 systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-responder')}</pre>`
-              : ''
-          }
-        </article>
-        <article class="card">
-          <h2>Connection</h2>
-          <div class="stack">
+            : ''
+        }
+      </section>
+      <section class="card">
+        <h2>Connection</h2>
+        <div class="stack">
+          <div class="grid two">
             <label>Mailbox URL <input name="url" value="${escapeHtml(config.url)}" required></label>
             <label>Person <input name="person" value="${escapeHtml(config.person ?? '')}" placeholder="bob"></label>
-            <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off"></label>
-            <p class="hint">Paste the person token. It is written to the env file.</p>
           </div>
-        </article>
+          <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off"></label>
+          <p class="hint">Paste the person token. It is written to the env file.</p>
+        </div>
       </section>
       <section class="card">
         <h2>Limits</h2>
@@ -72,11 +76,11 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
         </div>
       </section>
       <section class="card">
-        <div class="row between">
+        <div class="row between card-header">
           <h2>Projects</h2>
           <button type="button" id="add-project-row" class="small">Add project</button>
         </div>
-        <div id="project-rows" class="stack"></div>
+        <div id="project-rows" class="stack project-list"></div>
       </section>
       <div class="form-actions">
         <button class="primary" type="submit">Save config</button>
@@ -92,10 +96,6 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
     const row = document.createElement('div');
     row.className = 'project-card';
     row.innerHTML = `
-      <div class="row between">
-        <strong>Project</strong>
-        <button type="button" class="small danger remove-row">Remove</button>
-      </div>
       <div class="grid two">
         <label>Project <input name="project" value="${escapeHtml(project.project ?? '')}" placeholder="alpha.io" required></label>
         <label>Folder <input name="folder" value="${escapeHtml(project.folder ?? '')}" placeholder="/home/me/code/alpha.io" required></label>
@@ -115,6 +115,9 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
           .join('')}</select></label>
       </div>
       <label class="command-field">Command JSON <input name="command" value="${escapeHtml(project.command ? JSON.stringify(project.command) : '')}" placeholder='["my-acp-server"]'></label>
+      <div class="row project-actions">
+        <button type="button" class="small danger remove-row">Remove project</button>
+      </div>
     `;
     rows.appendChild(row);
 
