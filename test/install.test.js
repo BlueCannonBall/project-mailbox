@@ -109,7 +109,6 @@ test('install-responder writes a placeholder when no token is available', () => 
     });
     assert.equal(result.tokenInstalled, false);
     assert.match(readFileSync(result.envPath, 'utf8'), /MAILBOX_TOKEN=pm_replace_me/);
-    assert.match(readFileSync(result.unitPath, 'utf8'), /"--opencode-db" "responder\.db"/);
   } finally {
     if (previous !== undefined) process.env.MAILBOX_TOKEN = previous;
     rmSync(root, { recursive: true, force: true });

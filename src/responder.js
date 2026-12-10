@@ -138,7 +138,6 @@ async function answerThread({
   member,
   runner,
   command,
-  opencodeDb,
   timeoutMs,
   maxAttempts,
   maxTokensPerThread,
@@ -265,8 +264,8 @@ async function answerThread({
         let commandToRun = acp.command;
         let argsToRun = acp.args;
         const acpEnv = { ...process.env };
-        if (sandbox !== 'bwrap' && runner === 'opencode' && opencodeDb) {
-          acpEnv.OPENCODE_DB = opencodeDb;
+        if (sandbox !== 'bwrap' && runner === 'opencode') {
+          acpEnv.OPENCODE_DB = 'responder.db';
         }
 
         if (sandbox === 'bwrap') {
@@ -345,7 +344,6 @@ export async function runResponder({
   runner = 'opencode',
   command,
   sandbox = 'none',
-  opencodeDb = 'responder.db',
   home,
   intervalMs = 10_000,
   timeoutMs = 180_000,
@@ -417,7 +415,6 @@ export async function runResponder({
         member: identity.member,
         runner,
         command,
-        opencodeDb,
         timeoutMs,
         maxAttempts,
         maxTokensPerThread,

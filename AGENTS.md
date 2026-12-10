@@ -50,7 +50,7 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 17. OpenCode's ACP server was tested inside bwrap. Its read tool could not see the real home. The other ACP servers were not tested inside bwrap.
 18. Antigravity's ACP server is untested inside bwrap. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount, so expect the same failure as its CLI.
 19. The ACP server must not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
-20. Harness state directories must be mounted through a temporary overlay, not read write. OpenCode's project sweep archives projects whose worktree it cannot see, and every harness has background jobs that can mutate its own store. The overlay keeps reads working and discards every write. Without bwrap, OpenCode responder sessions still use a separate database (`OPENCODE_DB`, default `responder.db`).
+20. Harness state directories must be mounted through a temporary overlay, not read write. OpenCode's project sweep archives projects whose worktree it cannot see, and every harness has background jobs that can mutate its own store. The overlay keeps reads working and discards every write. Without bwrap, the responder sets `OPENCODE_DB=responder.db` for OpenCode so its sessions stay out of the normal database.
 
 ## Testing
 
