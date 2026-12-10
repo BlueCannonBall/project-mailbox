@@ -51,6 +51,7 @@ Options:
   --folder DIR           Project folder the responder may read
   --runner NAME          Responder runner. opencode, claude, hermes, grok, codex, antigravity, or command. Default: opencode
   --sandbox NAME         Runner sandbox. none or bwrap. Default: none
+  --opencode-db PATH     OpenCode session database. Default: responder.db
   --command JSON         JSON array for a custom ACP server command
   --token-file PATH      File holding the mailbox token. Default: MAILBOX_TOKEN
   --url URL              Mailbox MCP endpoint. Default: MAILBOX_URL or http://127.0.0.1:8787/mcp
@@ -203,6 +204,7 @@ async function main() {
       folder: { type: 'string' },
       runner: { type: 'string' },
       sandbox: { type: 'string' },
+      'opencode-db': { type: 'string' },
       command: { type: 'string' },
       'token-file': { type: 'string' },
       url: { type: 'string' },
@@ -291,6 +293,7 @@ async function main() {
       member: values.member,
       runner: values.runner ?? 'opencode',
       sandbox: values.sandbox ?? 'none',
+      opencodeDb: values['opencode-db'] ?? 'responder.db',
       name: values['unit-name'],
       force: values.force ?? false,
     });
@@ -331,6 +334,7 @@ async function main() {
       folder: values.folder,
       runner: values.runner ?? 'opencode',
       sandbox: values.sandbox ?? 'none',
+      opencodeDb: values['opencode-db'] ?? 'responder.db',
       command: customCommand,
       intervalMs: numberOption(values.interval, 10) * 1000,
       timeoutMs: numberOption(values.timeout, 180) * 1000,
