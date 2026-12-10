@@ -147,14 +147,18 @@ export async function startUiServer({
   open = false,
   quiet = false,
   responder = true,
+  responderOnly = false,
   mailboxUrl,
 } = {}) {
-  if (!dbPath) throw new Error('dbPath is required');
+  if (!dbPath && !responderOnly) throw new Error('dbPath is required');
   if (!LOOPBACK.has(host)) {
     throw new Error('the UI only binds to a loopback address');
   }
+  if (responderOnly && responder === false) {
+    throw new Error('responderOnly needs the responder page');
+  }
 
-  const db = openDatabase(dbPath);
+  const db = dbPath ? openDatabase(dbPath) : null;
   const uiToken = token ?? randomBytes(24).toString('base64url');
   const finalConfigPath = resolve(configPath ?? responderPaths().configPath);
   const responderEnabled = responder !== false;
@@ -193,18 +197,43 @@ export async function startUiServer({
       return;
     }
 
+    if (
+      responderOnly &&
+      !path.startsWith('/api/responder') &&
+      path !== '/api/overview'
+    ) {
+      sendJson(res, 404, { error: 'not available in responder only mode' });
+      return;
+    }
+
     if (method === 'GET' && path === '/api/overview') {
-      const summaries = status(db);
       const paths = responderPaths();
       const config =
         responderEnabled && existsSync(finalConfigPath)
           ? readResponderConfig(finalConfigPath)
           : null;
+
+      if (responderOnly) {
+        sendJson(res, 200, {
+          responder: true,
+          responderOnly: true,
+          mailboxUrl: mailboxUrl ?? null,
+          config,
+          configPath: finalConfigPath,
+          envPath: envPathForConfig(finalConfigPath, paths),
+          unitPath: paths.unitPath,
+          platform: process.platform,
+        });
+        return;
+      }
+
+      const summaries = status(db);
       sendJson(res, 200, {
         people: listPeople(db),
         projects: summaries.projects,
         tokens: listTokens(db),
         responder: responderEnabled,
+        responderOnly: false,
         mailboxUrl: mailboxUrl ?? null,
         config,
         configPath: responderEnabled ? finalConfigPath : null,
@@ -357,7 +386,16 @@ export async function startUiServer({
         config.person = person;
         writeResponderConfig(finalConfigPath, config);
       }
-      const actualToken = body.token ?? issueToken(db, person).token;
+      let actualToken = body.token;
+      if (!actualToken) {
+        if (responderOnly || !db) {
+          sendJson(res, 400, {
+            error: 'token is required in responder only mode',
+          });
+          return;
+        }
+        actualToken = issueToken(db, person).token;
+      }
       const result = installResponder({
         config,
         configPath: finalConfigPath,
@@ -483,7 +521,7 @@ export async function startUiServer({
         server.close(() => resolveClose());
         server.closeAllConnections?.();
       });
-      db.close();
+      db?.close();
     },
   };
 }

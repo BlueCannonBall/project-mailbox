@@ -1,7 +1,12 @@
 const app = document.getElementById('app');
 const toastNode = document.getElementById('toast');
 let toastTimer;
-const appState = { responder: true, mailboxUrl: null, overview: null };
+const appState = {
+  responder: true,
+  responderOnly: false,
+  mailboxUrl: null,
+  overview: null,
+};
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -467,11 +472,17 @@ function renderThreadDetail(detail) {
 }
 
 async function renderResponder() {
-  const [responderData, projectsData, peopleData] = await Promise.all([
-    api('/api/responder'),
-    api('/api/projects'),
-    api('/api/people'),
-  ]);
+  const responderData = await api('/api/responder');
+  let projects = [];
+  let people = [];
+  if (!appState.responderOnly) {
+    const [projectsData, peopleData] = await Promise.all([
+      api('/api/projects'),
+      api('/api/people'),
+    ]);
+    projects = projectsData.projects;
+    people = peopleData.people;
+  }
   const status = responderData.status ?? { installed: false, active: false };
   const config = responderData.config ?? {
     url: responderData.mailboxUrl ?? 'http://127.0.0.1:8787/mcp',
@@ -482,11 +493,14 @@ async function renderResponder() {
     maxTokensPerDay: 1000000,
     projects: [{ project: '', folder: '', runner: 'opencode', sandbox: 'bwrap' }],
   };
-  const projects = projectsData.projects;
-  const people = peopleData.people;
 
   app.innerHTML = `
-    ${pageHead('Responder', 'A responder is an optional client. It runs on the machine that has the project folder and the agent.')}
+    ${pageHead(
+      'Responder',
+      appState.responderOnly
+        ? 'This machine runs the responder. The mailbox is remote.'
+        : 'A responder is an optional client. It runs on the machine that has the project folder and the agent.'
+    )}
     <div class="banner">
       <strong>This page configures a responder on this machine.</strong>
       The mailbox server does not run it. If your project folder is on your workstation, run the UI there.
@@ -528,13 +542,15 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
               `<option value="${escapeHtml(project.slug)}">${escapeHtml(project.name)}</option>`
           )
           .join('')}</datalist>
-        <div class="grid four">
+        <label>Mailbox token <input name="token" type="password" placeholder="pm_..." autocomplete="off" ${appState.responderOnly ? 'required' : ''}></label>
+        <p class="muted">${appState.responderOnly ? 'Paste the person token. It is written to the env file.' : 'Optional. Leave blank to issue a new token when installing.'}</p>
+        <div class="grid three">
           <label>Interval seconds <input name="intervalSeconds" type="number" min="1" value="${config.intervalSeconds}"></label>
           <label>Timeout seconds <input name="timeoutSeconds" type="number" min="1" value="${config.timeoutSeconds}"></label>
           <label>Max attempts <input name="maxAttempts" type="number" min="1" value="${config.maxAttempts}"></label>
-          <label>Tokens per thread <input name="maxTokensPerThread" type="number" min="1" value="${config.maxTokensPerThread}"></label>
         </div>
         <div class="grid two">
+          <label>Tokens per thread <input name="maxTokensPerThread" type="number" min="1" value="${config.maxTokensPerThread}"></label>
           <label>Tokens per person per day <input name="maxTokensPerDay" type="number" min="1" value="${config.maxTokensPerDay}"></label>
         </div>
         <h2>Projects</h2>
@@ -637,13 +653,18 @@ systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-r
       const body = readForm();
       if (body.projects.length === 0) throw new Error('add at least one project');
       if (!body.person) throw new Error('choose a person');
+      const tokenInput = document.querySelector('[name=token]');
+      const token = tokenInput?.value.trim() || undefined;
+      if (appState.responderOnly && !token) {
+        throw new Error('paste a mailbox token');
+      }
       await api('/api/responder', {
         method: 'PUT',
         body: JSON.stringify(body),
       });
       const result = await api('/api/responder/install', {
         method: 'POST',
-        body: JSON.stringify({ person: body.person }),
+        body: JSON.stringify({ person: body.person, token }),
       });
       document.getElementById('install-result').innerHTML = `
         <h2>Installed</h2>
@@ -683,6 +704,10 @@ async function render() {
   for (const link of document.querySelectorAll('[data-route]')) {
     link.classList.toggle('active', link.dataset.route === route);
   }
+  if (appState.responderOnly && route !== 'responder') {
+    location.hash = '#responder';
+    return;
+  }
   if (route === 'responder' && !appState.responder) {
     app.innerHTML = `${pageHead('Responder', 'This UI was started with the responder page disabled.')}<section class="card"><p class="muted">The responder is a separate client. Run the UI on the machine that has the project folder to configure it.</p><a class="button" href="#overview">Back to overview</a></section>`;
     return;
@@ -702,14 +727,45 @@ async function render() {
   }
 }
 
+function initTheme() {
+  const saved = localStorage.getItem('pm_theme');
+  if (saved) document.documentElement.dataset.theme = saved;
+  const button = document.getElementById('theme-toggle');
+  if (!button) return;
+  const update = () => {
+    const current = document.documentElement.dataset.theme;
+    button.textContent =
+      current === 'dark' ? 'Dark' : current === 'light' ? 'Light' : 'Auto';
+  };
+  update();
+  button.addEventListener('click', () => {
+    const current = document.documentElement.dataset.theme;
+    const next = current === 'light' ? 'dark' : current === 'dark' ? '' : 'light';
+    if (next) document.documentElement.dataset.theme = next;
+    else delete document.documentElement.dataset.theme;
+    localStorage.setItem('pm_theme', next);
+    update();
+  });
+}
+
 async function boot() {
   try {
     const overview = await api('/api/overview');
     appState.overview = overview;
     appState.responder = overview.responder !== false;
+    appState.responderOnly = overview.responderOnly === true;
     appState.mailboxUrl = overview.mailboxUrl ?? null;
   } catch {
     // The first render will show the error.
+  }
+  if (appState.responderOnly) {
+    for (const route of ['overview', 'projects', 'people', 'threads']) {
+      const link = document.querySelector(`[data-route="${route}"]`);
+      if (link) link.style.display = 'none';
+    }
+    if (!location.hash || location.hash === '#overview') {
+      location.hash = '#responder';
+    }
   }
   const link = document.querySelector('[data-route="responder"]');
   if (link) link.style.display = appState.responder ? '' : 'none';
@@ -717,4 +773,5 @@ async function boot() {
 }
 
 window.addEventListener('hashchange', render);
+initTheme();
 boot();

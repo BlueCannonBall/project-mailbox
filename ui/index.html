@@ -9,13 +9,16 @@
 <body>
   <header class="topbar">
     <div class="brand">project-mailbox</div>
-    <nav>
-      <a href="#overview" data-route="overview">Overview</a>
-      <a href="#projects" data-route="projects">Projects</a>
-      <a href="#people" data-route="people">People</a>
-      <a href="#threads" data-route="threads">Threads</a>
-      <a href="#responder" data-route="responder">Responder</a>
-    </nav>
+    <div class="topbar-right">
+      <nav>
+        <a href="#overview" data-route="overview">Overview</a>
+        <a href="#projects" data-route="projects">Projects</a>
+        <a href="#people" data-route="people">People</a>
+        <a href="#threads" data-route="threads">Threads</a>
+        <a href="#responder" data-route="responder">Responder</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Toggle theme">Auto</button>
+    </div>
   </header>
   <main id="app"></main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

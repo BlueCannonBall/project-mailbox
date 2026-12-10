@@ -49,13 +49,14 @@ Usage:
   project-mailbox status [project] [--json]
   project-mailbox log <project> [--limit N] [--full]
   project-mailbox serve [--host HOST] [--port PORT] [--allowed-host HOST]...
-  project-mailbox ui [--config PATH] [--port PORT] [--no-open]
+  project-mailbox ui [--config PATH] [--port PORT] [--no-open] [--responder-only]
 
 Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --config PATH          Responder config file. Default: ~/.config/project-mailbox/responder.json
   --mailbox-url URL      Public mailbox URL shown in the UI
   --no-responder         Hide the responder page in the UI
+  --responder-only       Show only the local responder page
   --name NAME            Project display name
   --display NAME         Person or member display name
   --project P            Project for respond
@@ -242,6 +243,7 @@ async function main() {
       config: { type: 'string' },
       'mailbox-url': { type: 'string' },
       'no-responder': { type: 'boolean' },
+      'responder-only': { type: 'boolean' },
       name: { type: 'string' },
       display: { type: 'string' },
       project: { type: 'string' },
@@ -319,19 +321,23 @@ async function main() {
   }
 
   if (command === 'ui') {
+    const responderOnly = values['responder-only'] ?? false;
     const instance = await startUiServer({
-      dbPath,
+      dbPath: responderOnly ? undefined : dbPath,
       host: values.host ?? process.env.MAILBOX_UI_HOST ?? '127.0.0.1',
       port: numberOption(values.port ?? process.env.MAILBOX_UI_PORT, 8788),
       configPath: values.config ? resolve(values.config) : defaultConfigPath(),
       open: values['no-open'] ? false : true,
       responder: values['no-responder'] ? false : true,
+      responderOnly,
       mailboxUrl: values['mailbox-url'] ?? process.env.MAILBOX_URL ?? undefined,
     });
 
     console.log(`project-mailbox UI at ${instance.url}`);
     console.log(`config ${instance.configPath}`);
-    console.log(`database ${resolve(dbPath)}`);
+    console.log(
+      `database ${responderOnly ? 'none (responder only)' : resolve(dbPath)}`
+    );
 
     const shutdown = async () => {
       await instance.close();

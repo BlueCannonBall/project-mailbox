@@ -163,3 +163,68 @@ test('the UI can hide the responder page', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the responder only UI works without a database', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mailbox-ui-'));
+  const configPath = join(dir, 'responder.json');
+  const projectFolder = join(dir, 'alpha.io');
+  mkdirSync(projectFolder, { recursive: true });
+  const instance = await startUiServer({
+    responderOnly: true,
+    configPath,
+    mailboxUrl: 'https://mailbox.example.com/mcp',
+    port: 0,
+    open: false,
+    quiet: true,
+  });
+  const base = instance.url.split('/?')[0];
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-UI-Token': instance.token,
+  };
+
+  try {
+    const overview = await (await fetch(`${base}/api/overview`, { headers })).json();
+    assert.equal(overview.responderOnly, true);
+    assert.equal(overview.mailboxUrl, 'https://mailbox.example.com/mcp');
+    assert.equal(overview.people, undefined);
+
+    const projects = await fetch(`${base}/api/projects`, { headers });
+    assert.equal(projects.status, 404);
+
+    const responder = await (
+      await fetch(`${base}/api/responder`, { headers })
+    ).json();
+    assert.equal(responder.config, null);
+    assert.equal(responder.mailboxUrl, 'https://mailbox.example.com/mcp');
+
+    await fetch(`${base}/api/responder`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        url: 'https://mailbox.example.com/mcp',
+        person: 'bob',
+        projects: [
+          {
+            project: 'alpha.io',
+            folder: projectFolder,
+            runner: 'command',
+            sandbox: 'none',
+            command: ['node', '-e', 'process.stdout.write("ok")'],
+          },
+        ],
+      }),
+    });
+
+    const install = await fetch(`${base}/api/responder/install`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ person: 'bob' }),
+    });
+    assert.equal(install.status, 400);
+    assert.match((await install.json()).error, /token is required/);
+  } finally {
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
