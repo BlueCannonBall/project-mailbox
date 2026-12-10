@@ -160,15 +160,17 @@ The runner choices.
 
 Token budgets default to 250000 per thread and 1000000 per person per day. Usage comes from the ACP response. Change the limits with `--max-tokens-per-thread` and `--max-tokens-per-day`.
 
-OpenCode responder sessions never use your normal `opencode.db`. Without bwrap, they go to `responder.db` under the OpenCode data directory. Change that path with `--opencode-db`. With `--sandbox bwrap`, the database is always `/sandbox-home/opencode-db/responder.db` inside the sandbox and is removed with it.
+Without bwrap, OpenCode responder sessions go to `responder.db` under the OpenCode data directory, not your normal `opencode.db`. Change that path with `--opencode-db`.
 
-That isolation matters. OpenCode's hourly project sweep archives a project when its worktree directory is not visible. A sandboxed OpenCode cannot see any host worktree, so if it opened your real database it would archive your real projects. Keeping its database inside the sandbox means the sweep can only touch its own records.
+With `--sandbox bwrap`, every harness state directory is mounted through a temporary overlay. The harness reads its real auth and config, but every write goes to a tmpfs and is discarded with the sandbox. No harness can modify its real state. That protects the real OpenCode database from its project sweep, and it gives the same protection to every other harness without a database flag for each one.
+
+That isolation matters. OpenCode's hourly project sweep archives a project when its worktree directory is not visible. A sandboxed OpenCode cannot see any host worktree, so if it could write your real database it would archive your real projects. The overlay makes its writes temporary.
 
 The model is configured in the harness. The responder does not choose a model.
 
 ### Linux sandbox
 
-On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, and a small writable sandbox home at `/sandbox-home`. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
+On Linux you can wrap the runner in bubblewrap with `--sandbox bwrap`. It mounts the runtime and `/etc` read only, the project at `/project` read only, a small writable sandbox home at `/sandbox-home`, and the harness state directories through a temporary overlay. It does not mount the rest of your home. The runner keeps network access for the model API. There is no Docker, no daemon, and no image storage. The sandbox home is removed when the responder exits.
 
 The ACP server's own config and auth folders are mounted under `/sandbox-home`, so it can authenticate. For OpenCode those are `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode`, and `~/.config/opencode`. Claude mounts `~/.claude` and `~/.config/claude`. Hermes mounts `~/.hermes`. Grok mounts `~/.grok` and `~/.config/grok`. Codex mounts `~/.codex`. Antigravity mounts `~/.gemini` and `~/.config/antigravity`. An ACP server with a shell can read its own auth folder if it is mounted. Use a dedicated key or a separate user if that matters.
 

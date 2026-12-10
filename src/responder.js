@@ -272,7 +272,6 @@ async function answerThread({
         if (sandbox === 'bwrap') {
           const insideEnv = sandboxEnv({
             OPENCODE_CONFIG_CONTENT: '{"snapshots":false}',
-            ...sandboxHome.env,
           });
           const bwrapArgs = buildBwrapArgs({
             project: folder,

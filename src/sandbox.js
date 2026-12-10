@@ -5,27 +5,27 @@ import { join } from 'node:path';
 
 const RUNNER_MOUNTS = {
   opencode: [
-    ['.local/share/opencode', 'rw'],
-    ['.local/state/opencode', 'rw'],
-    ['.cache/opencode', 'rw'],
+    ['.local/share/opencode', 'overlay'],
+    ['.local/state/opencode', 'overlay'],
+    ['.cache/opencode', 'overlay'],
     ['.config/opencode', 'ro'],
   ],
-  hermes: [['.hermes', 'rw']],
+  hermes: [['.hermes', 'overlay']],
   grok: [
-    ['.grok', 'rw'],
+    ['.grok', 'overlay'],
     ['.config/grok', 'ro'],
   ],
-  codex: [['.codex', 'rw']],
+  codex: [['.codex', 'overlay']],
   antigravity: [
-    ['.gemini', 'rw'],
-    ['.config/antigravity', 'rw'],
+    ['.gemini', 'overlay'],
+    ['.config/antigravity', 'overlay'],
   ],
   agy: [
-    ['.gemini', 'rw'],
-    ['.config/antigravity', 'rw'],
+    ['.gemini', 'overlay'],
+    ['.config/antigravity', 'overlay'],
   ],
   claude: [
-    ['.claude', 'rw'],
+    ['.claude', 'overlay'],
     ['.config/claude', 'ro'],
   ],
   command: [],
@@ -62,12 +62,19 @@ export function assertBwrapAvailable() {
   if (result.status !== 0) {
     throw new Error(`bwrap failed: ${result.stderr.trim() || 'unknown error'}`);
   }
+
+  const help = spawnSync('bwrap', ['--help'], { encoding: 'utf8' });
+  const text = `${help.stdout ?? ''}\n${help.stderr ?? ''}`;
+  if (!text.includes('--tmp-overlay') || !text.includes('--overlay-src')) {
+    throw new Error(
+      'bwrap is too old for the state overlay. Install a newer bubblewrap, or run without --sandbox bwrap.'
+    );
+  }
 }
 
 export function prepareSandboxHome({ runner, home = homedir() }) {
   const root = mkdtempSync(join(tmpdir(), 'project-mailbox-sandbox-'));
   const mounts = [];
-  const env = {};
 
   for (const [relative, mode] of RUNNER_MOUNTS[runner] ?? []) {
     const source = join(home, relative);
@@ -80,18 +87,9 @@ export function prepareSandboxHome({ runner, home = homedir() }) {
     });
   }
 
-  if (runner === 'opencode') {
-    // OpenCode archives projects whose worktree directory it cannot see.
-    // Inside the sandbox it cannot see any host worktree, so it must never
-    // open the real database. Keep its database in the sandbox home instead.
-    mkdirSync(join(root, 'opencode-db'), { recursive: true });
-    env.OPENCODE_DB = '/sandbox-home/opencode-db/responder.db';
-  }
-
   return {
     path: root,
     mounts,
-    env,
     cleanup() {
       rmSync(root, { recursive: true, force: true });
     },
@@ -146,7 +144,15 @@ export function buildBwrapArgs({ project, sandboxHome, env }) {
   args.push('--bind', sandboxHome.path, '/sandbox-home');
 
   for (const mount of sandboxHome.mounts) {
-    args.push(mount.mode === 'ro' ? '--ro-bind' : '--bind', mount.source, mount.destination);
+    if (mount.mode === 'overlay') {
+      // Reads see the real state. Writes go to an invisible tmpfs and are
+      // discarded with the sandbox. No harness can modify its real state.
+      args.push('--dir', mount.destination);
+      args.push('--overlay-src', mount.source);
+      args.push('--tmp-overlay', mount.destination);
+    } else {
+      args.push('--ro-bind', mount.source, mount.destination);
+    }
   }
 
   args.push('--dir', '/project');

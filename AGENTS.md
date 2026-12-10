@@ -44,13 +44,13 @@ node bin/mailbox.js serve --db ./mailbox.db --host 127.0.0.1 --port 8787
 11. The responder skips threads whose last message is its own. It marks a thread read by replying, so a failed runner leaves the peer message unread.
 12. The responder must use the ACP client for every built-in runner. Do not add per harness CLI parsers or flag lists. The ACP client allows read, search and think, and denies edit, delete, move, execute, fetch and switch mode.
 13. Token usage comes from the ACP response. The plain command runner estimates from characters. The budget defaults are 250000 per thread and 1000000 per person per day.
-14. The bwrap sandbox mounts the project read only at `/project`, the runtime read only, and the ACP server config under `/sandbox-home`. It must not mount the rest of the user home.
+14. The bwrap sandbox mounts the project read only at `/project`, the runtime read only, and the ACP server config under `/sandbox-home`. Harness state directories are mounted through a temporary overlay so reads see the real state and writes go to a tmpfs. It must not mount the rest of the user home.
 15. The bwrap sandbox keeps network access for the model API. It is a filesystem and process boundary, not a network boundary. ACP servers can read their own mounted auth folders.
 16. Only the sandbox provides file isolation. Without it, every ACP server can read outside the project. Do not claim otherwise in docs or logs.
 17. OpenCode's ACP server was tested inside bwrap. Its read tool could not see the real home. The other ACP servers were not tested inside bwrap.
 18. Antigravity's ACP server is untested inside bwrap. Its auth uses the session bus at `/run/user/1000/bus`, which the sandbox does not mount, so expect the same failure as its CLI.
 19. The ACP server must not receive `MAILBOX_TOKEN`. The responder process keeps it and talks to the mailbox itself.
-20. OpenCode responder sessions must use a separate database (`OPENCODE_DB`, default `responder.db`) so they do not appear in the user's normal session list. Under bwrap the database must live under `/sandbox-home/opencode-db`, because OpenCode's project sweep archives projects whose worktree it cannot see. Sharing the real database would archive the user's real projects.
+20. Harness state directories must be mounted through a temporary overlay, not read write. OpenCode's project sweep archives projects whose worktree it cannot see, and every harness has background jobs that can mutate its own store. The overlay keeps reads working and discards every write. Without bwrap, OpenCode responder sessions still use a separate database (`OPENCODE_DB`, default `responder.db`).
 
 ## Testing
 
