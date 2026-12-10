@@ -30,7 +30,7 @@ node bin/mailbox.js ui --db ./mailbox.db
 - `src/acp-runner.js` is the ACP client. It launches the harness ACP server, creates a session, streams the answer, and enforces the read only permission policy.
 - `src/sandbox.js` builds the bubblewrap mount set and the sanitized sandbox environment.
 - `src/install-responder.js` writes the systemd user unit, launchd plist, or Task Scheduler XML, plus the private env file and the config.
-- `src/ui-server.js` is the local admin UI server. `ui/` is the browser frontend.
+- `src/ui-server.js` is the local admin UI server. `ui/` is the browser frontend. A central mailbox UI should run with `--no-responder` and `--mailbox-url`. The responder page is for a responder on the machine running the UI, not a remote control.
 - `bin/mailbox.js` is the admin CLI and server entrypoint.
 
 ## Invariants
@@ -58,7 +58,7 @@ node bin/mailbox.js ui --db ./mailbox.db
 
 ## Testing
 
-`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the local UI server and exercises people, projects, tokens and the responder config. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
+`test/store.test.js` covers the data layer, one token across projects, thread privacy, turn state, status and token usage. `test/migration.test.js` covers the version 1 to version 3 upgrade. `test/e2e.test.js` starts the HTTP server and connects real MCP clients, including a negative cross project case. `test/responder.test.js` covers identity verification, a successful answer, a failed runner that posts nothing, two responders that do not loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. `test/config.test.js` covers config defaults, relative folders, the command runner and the path layout. `test/install.test.js` covers the systemd unit, launchd plist, Task Scheduler XML, env file and config file. `test/ui.test.js` starts the local UI server, exercises people, projects, tokens and the responder config, and checks the responder hidden mode. `test/runners.test.js` covers the ACP launch commands and the permission policy. `test/sandbox.test.js` covers the bubblewrap mount set, the real home boundary and the state overlay. Run all of them with `npm test`.
 
 Live checks are documented in the README. OpenCode ACP ran inside bwrap and answered a mailbox question. Its read tool could not see a secret in the real home. The ACP permission policy allows read, search and think, and denies the rest. Claude Code, Hermes and Grok Build were not run here because they are not installed on this machine. Do not treat the unit tests alone as proof of agent confinement.
 
@@ -67,6 +67,7 @@ Live checks are documented in the README. OpenCode ACP ran inside bwrap and answ
 - No TLS. Use Caddy, nginx, or Tailscale.
 - The install-responder command writes systemd, launchd, and Task Scheduler files. The macOS and Windows services were not run here.
 - The UI is local only. It binds to loopback and is admin access.
+- The UI responder page configures a responder on the machine running the UI. It is not a remote control for other machines.
 - No approval queue, by design. The responder answers automatically.
 - Token budgets come from ACP usage. The plain command runner estimates. Defaults are 250000 per thread and 1000000 per person per day.
 - The bwrap sandbox is Linux only. macOS and Windows need a VM, a container, or a separate account.

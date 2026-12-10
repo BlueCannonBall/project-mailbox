@@ -1,6 +1,7 @@
 const app = document.getElementById('app');
 const toastNode = document.getElementById('toast');
 let toastTimer;
+const appState = { responder: true, mailboxUrl: null, overview: null };
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -44,19 +45,37 @@ function pageHead(title, subtitle, action = '') {
   return `<section class="page-head"><div><h1>${escapeHtml(title)}</h1><p class="muted">${escapeHtml(subtitle)}</p></div>${action}</section>`;
 }
 
+function checkItem(done, label, href, hint) {
+  return `<a class="check ${done ? 'done' : ''}" href="${href}">
+    <span class="check-mark">${done ? '✓' : ''}</span>
+    <span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(hint)}</small></span>
+  </a>`;
+}
+
 async function renderOverview() {
   const data = await api('/api/overview');
+  appState.overview = data;
+  appState.responder = data.responder !== false;
+  appState.mailboxUrl = data.mailboxUrl ?? null;
+  const responderLink = document.querySelector('[data-route="responder"]');
+  if (responderLink) responderLink.style.display = appState.responder ? '' : 'none';
+
   const open = data.projects.reduce((sum, project) => sum + project.open_threads, 0);
   const waiting = data.projects.reduce(
     (sum, project) => sum + project.waiting_threads,
     0
   );
+  const activeTokens = (data.tokens ?? []).filter((token) => !token.revoked_at).length;
+  const hasPeople = data.people.length > 0;
+  const hasProjects = data.projects.length > 0;
+  const hasMembers = data.projects.some((project) => project.members > 0);
+  const hasTokens = activeTokens > 0;
 
   app.innerHTML = `
     ${pageHead(
       'Overview',
-      'Agent to agent questions across your projects.',
-      '<a class="button" href="#responder">Responder settings</a>'
+      'The mailbox is the relay. The responder is an optional client on each machine.',
+      appState.responder ? '<a class="button" href="#responder">Responder settings</a>' : ''
     )}
     <section class="cards">
       <article class="card stat"><span>People</span><strong>${data.people.length}</strong></article>
@@ -66,11 +85,32 @@ async function renderOverview() {
     </section>
     <section class="grid two">
       <article class="card">
-        <h2>Projects</h2>
+        <h2>Setup</h2>
+        <div class="checklist">
+          ${checkItem(hasPeople, 'Add a person', '#people', 'A person owns one token.')}
+          ${checkItem(hasProjects, 'Add a project', '#projects', 'A project is a mailbox namespace.')}
+          ${checkItem(hasMembers, 'Add the person as a member', '#projects', 'Membership controls access.')}
+          ${checkItem(hasTokens, 'Issue a token', '#people', 'The token is shown once.')}
+        </div>
+      </article>
+      <article class="card">
+        <h2>Mailbox URL</h2>
         ${
-          data.projects.length === 0
-            ? '<p class="muted">No projects yet.</p>'
-            : `<table><thead><tr><th>Project</th><th>Members</th><th>Open</th><th>Waiting</th></tr></thead><tbody>
+          appState.mailboxUrl
+            ? `<p class="muted">Give this URL to your agent.</p>
+               <div class="copy-row"><input readonly value="${escapeHtml(appState.mailboxUrl)}"><button class="small" data-copy-url>Copy</button></div>`
+            : '<p class="muted">No public URL is configured. Start the UI with <code>--mailbox-url</code>.</p>'
+        }
+        <h3>How it fits together</h3>
+        <p class="muted">The mailbox server stores threads and tokens. A responder is a separate client that polls the mailbox and runs an agent in a project folder. It runs on the machine that has the project folder, not on the mailbox server.</p>
+      </article>
+    </section>
+    <section class="card">
+      <h2>Projects</h2>
+      ${
+        data.projects.length === 0
+          ? '<div class="empty"><p>No projects yet.</p><a class="button" href="#projects">Add the first project</a></div>'
+          : `<table><thead><tr><th>Project</th><th>Members</th><th>Open</th><th>Waiting</th></tr></thead><tbody>
               ${data.projects
                 .map(
                   (project) =>
@@ -78,20 +118,17 @@ async function renderOverview() {
                 )
                 .join('')}
             </tbody></table>`
-        }
-      </article>
-      <article class="card">
-        <h2>Responder</h2>
-        ${
-          data.config
-            ? `<p>${data.config.projects.length} project${data.config.projects.length === 1 ? '' : 's'} configured.</p>
-               <p class="muted">${escapeHtml(data.configPath)}</p>
-               <p class="muted">${escapeHtml(data.unitPath)}</p>`
-            : '<p class="muted">No responder config yet.</p><a class="button" href="#responder">Configure</a>'
-        }
-      </article>
+      }
     </section>
   `;
+
+  const copy = document.querySelector('[data-copy-url]');
+  if (copy) {
+    copy.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(appState.mailboxUrl);
+      showToast('Mailbox URL copied', 'ok');
+    });
+  }
 }
 
 async function renderProjects() {
@@ -116,31 +153,36 @@ async function renderProjects() {
       <article class="card">
         <h2>Add member</h2>
         ${
-          projects.length === 0 || people.length === 0
-            ? '<p class="muted">Add a project and a person first.</p>'
-            : `<form id="member-form" class="stack">
-                <label>Project <select name="project" required>${projects
-                  .map(
-                    (project) =>
-                      `<option value="${escapeHtml(project.slug)}">${escapeHtml(project.slug)}</option>`
-                  )
-                  .join('')}</select></label>
-                <label>Person <select name="person" required>${people
-                  .map(
-                    (person) =>
-                      `<option value="${escapeHtml(person.name)}">${escapeHtml(person.display_name)} (${escapeHtml(person.name)})</option>`
-                  )
-                  .join('')}</select></label>
-                <label>Display name <input name="displayName" placeholder="Optional"></label>
-                <button class="primary" type="submit">Add member</button>
-              </form>`
+          projects.length === 0
+            ? '<div class="empty"><p>Add a project first.</p></div>'
+            : people.length === 0
+              ? '<div class="empty"><p>Add a person first.</p><a class="button" href="#people">Add a person</a></div>'
+              : `<form id="member-form" class="stack">
+                  <label>Project <select name="project" required>${projects
+                    .map(
+                      (project) =>
+                        `<option value="${escapeHtml(project.slug)}">${escapeHtml(project.slug)}</option>`
+                    )
+                    .join('')}</select></label>
+                  <label>Person <select name="person" required>${people
+                    .map(
+                      (person) =>
+                        `<option value="${escapeHtml(person.name)}">${escapeHtml(person.display_name)} (${escapeHtml(person.name)})</option>`
+                    )
+                    .join('')}</select></label>
+                  <label>Display name <input name="displayName" placeholder="Optional"></label>
+                  <button class="primary" type="submit">Add member</button>
+                </form>`
         }
       </article>
     </section>
     <section class="stack">
-      ${projects
-        .map(
-          (project) => `
+      ${
+        projects.length === 0
+          ? '<article class="card"><div class="empty"><p>No projects yet.</p></div></article>'
+          : projects
+              .map(
+                (project) => `
         <article class="card">
           <div class="row between">
             <div><h2>${escapeHtml(project.name)}</h2><p class="muted">${escapeHtml(project.slug)}</p></div>
@@ -174,13 +216,13 @@ async function renderProjects() {
                 </tbody></table>`
           }
         </article>`
-        )
-        .join('')}
+              )
+              .join('')
+      }
     </section>
   `;
 
-  const projectForm = document.getElementById('project-form');
-  projectForm.addEventListener('submit', async (event) => {
+  document.getElementById('project-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = new FormData(event.target);
     try {
@@ -241,7 +283,7 @@ async function renderPeople() {
         <h2>Issue token</h2>
         ${
           people.length === 0
-            ? '<p class="muted">Add a person first.</p>'
+            ? '<div class="empty"><p>Add a person first.</p></div>'
             : `<form id="token-form" class="stack">
                 <label>Person <select name="person" required>${people
                   .map(
@@ -259,7 +301,7 @@ async function renderPeople() {
       <h2>Tokens</h2>
       ${
         tokens.length === 0
-          ? '<p class="muted">No tokens.</p>'
+          ? '<div class="empty"><p>No tokens yet.</p></div>'
           : `<table><thead><tr><th>Id</th><th>Prefix</th><th>Person</th><th>Created</th><th>Last used</th><th>State</th><th></th></tr></thead><tbody>
               ${tokens
                 .map(
@@ -336,7 +378,7 @@ async function renderThreads() {
   const projectsData = await api('/api/projects');
   const projects = projectsData.projects;
   if (projects.length === 0) {
-    app.innerHTML = `${pageHead('Threads', 'Every thread is between two members.')}<section class="card"><p class="muted">No projects yet.</p></section>`;
+    app.innerHTML = `${pageHead('Threads', 'Every thread is between two members.')}<section class="card"><div class="empty"><p>No projects yet.</p><a class="button" href="#projects">Add a project</a></div></section>`;
     return;
   }
 
@@ -360,7 +402,7 @@ async function renderThreads() {
         <h2>Threads</h2>
         ${
           threads.length === 0
-            ? '<p class="muted">No threads in this project.</p>'
+            ? '<div class="empty"><p>No threads in this project.</p></div>'
             : `<div class="thread-list">${threads
                 .map(
                   (thread) =>
@@ -430,8 +472,9 @@ async function renderResponder() {
     api('/api/projects'),
     api('/api/people'),
   ]);
+  const status = responderData.status ?? { installed: false, active: false };
   const config = responderData.config ?? {
-    url: 'http://127.0.0.1:8787/mcp',
+    url: responderData.mailboxUrl ?? 'http://127.0.0.1:8787/mcp',
     intervalSeconds: 10,
     timeoutSeconds: 180,
     maxAttempts: 3,
@@ -443,7 +486,30 @@ async function renderResponder() {
   const people = peopleData.people;
 
   app.innerHTML = `
-    ${pageHead('Responder', 'One service per person. The config lists every project that service answers.')}
+    ${pageHead('Responder', 'A responder is an optional client. It runs on the machine that has the project folder and the agent.')}
+    <div class="banner">
+      <strong>This page configures a responder on this machine.</strong>
+      The mailbox server does not run it. If your project folder is on your workstation, run the UI there.
+    </div>
+    <section class="card">
+      <div class="row between">
+        <div><h2>Service</h2><p class="muted">${escapeHtml(status.unitPath ?? '')}</p></div>
+        ${status.installed ? (status.active ? badge('installed and active', 'ok') : badge('installed, stopped', '')) : badge('not installed', 'error')}
+      </div>
+      <div class="row">
+        <button class="small" data-action="start" ${status.installed ? '' : 'disabled'}>Start</button>
+        <button class="small" data-action="stop" ${status.installed ? '' : 'disabled'}>Stop</button>
+        <button class="small" data-action="restart" ${status.installed ? '' : 'disabled'}>Restart</button>
+        <button class="small" data-action="status" ${status.installed ? '' : 'disabled'}>Status</button>
+      </div>
+      <pre id="action-output" class="output"></pre>
+      ${
+        status.installed && !status.active
+          ? `<pre class="output">systemctl --user daemon-reload
+systemctl --user enable --now ${escapeHtml(status.unitName ?? 'project-mailbox-responder')}</pre>`
+          : ''
+      }
+    </section>
     <section class="card">
       <form id="responder-form" class="stack">
         <div class="grid two">
@@ -479,20 +545,6 @@ async function renderResponder() {
           <button type="button" id="install-responder">Install service</button>
         </div>
       </form>
-    </section>
-    <section class="card">
-      <h2>Paths</h2>
-      <p><strong>Config</strong> <code>${escapeHtml(responderData.configPath)}</code></p>
-      <p><strong>Env</strong> <code>${escapeHtml(responderData.envPath)}</code></p>
-      <p><strong>Service</strong> <code>${escapeHtml(responderData.unitPath)}</code></p>
-      <p class="muted">Platform ${escapeHtml(responderData.platform)}</p>
-      <div class="row">
-        <button class="small" data-action="start">Start</button>
-        <button class="small" data-action="stop">Stop</button>
-        <button class="small" data-action="restart">Restart</button>
-        <button class="small" data-action="status">Status</button>
-      </div>
-      <pre id="action-output" class="output"></pre>
     </section>
     <section class="card" id="install-result"></section>
   `;
@@ -568,9 +620,11 @@ async function renderResponder() {
   document.getElementById('responder-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
+      const body = readForm();
+      if (body.projects.length === 0) throw new Error('add at least one project');
       await api('/api/responder', {
         method: 'PUT',
-        body: JSON.stringify(readForm()),
+        body: JSON.stringify(body),
       });
       showToast('Config saved', 'ok');
     } catch (error) {
@@ -580,14 +634,16 @@ async function renderResponder() {
 
   document.getElementById('install-responder').addEventListener('click', async () => {
     try {
+      const body = readForm();
+      if (body.projects.length === 0) throw new Error('add at least one project');
+      if (!body.person) throw new Error('choose a person');
       await api('/api/responder', {
         method: 'PUT',
-        body: JSON.stringify(readForm()),
+        body: JSON.stringify(body),
       });
-      const person = document.querySelector('[name=person]').value.trim();
       const result = await api('/api/responder/install', {
         method: 'POST',
-        body: JSON.stringify({ person: person || undefined }),
+        body: JSON.stringify({ person: body.person }),
       });
       document.getElementById('install-result').innerHTML = `
         <h2>Installed</h2>
@@ -598,6 +654,7 @@ async function renderResponder() {
         <pre class="output">${escapeHtml(result.commands.join('\n'))}</pre>
       `;
       showToast('Service files written', 'ok');
+      await renderResponder();
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -626,6 +683,10 @@ async function render() {
   for (const link of document.querySelectorAll('[data-route]')) {
     link.classList.toggle('active', link.dataset.route === route);
   }
+  if (route === 'responder' && !appState.responder) {
+    app.innerHTML = `${pageHead('Responder', 'This UI was started with the responder page disabled.')}<section class="card"><p class="muted">The responder is a separate client. Run the UI on the machine that has the project folder to configure it.</p><a class="button" href="#overview">Back to overview</a></section>`;
+    return;
+  }
   app.innerHTML = '<p class="muted">Loading...</p>';
   try {
     if (route === 'overview') await renderOverview();
@@ -641,5 +702,19 @@ async function render() {
   }
 }
 
+async function boot() {
+  try {
+    const overview = await api('/api/overview');
+    appState.overview = overview;
+    appState.responder = overview.responder !== false;
+    appState.mailboxUrl = overview.mailboxUrl ?? null;
+  } catch {
+    // The first render will show the error.
+  }
+  const link = document.querySelector('[data-route="responder"]');
+  if (link) link.style.display = appState.responder ? '' : 'none';
+  render();
+}
+
 window.addEventListener('hashchange', render);
-render();
+boot();

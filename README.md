@@ -255,7 +255,7 @@ Peer message bodies are marked `peer_untrusted` and wrapped in a notice that tel
 npm test
 ```
 
-There are 43 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. The config tests cover defaults, relative folders, the command runner, and the path layout. The install tests check the systemd unit, the launchd plist, the Task Scheduler XML, the environment file, and the config file. The UI test starts the local server and exercises people, projects, tokens, and the responder config. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set, the real home boundary, and the state overlay.
+There are 44 tests. The store tests cover asking, replying, unread state, long polling, the thread cap, token revocation, one token across projects, thread privacy, turn state, status, token usage, and cross project denial. The migration test builds a version 1 database and checks that it upgrades through version 3. The end to end test starts the HTTP MCP server, connects three real MCP clients, runs an alpha.io conversation, and confirms a Polyweb token cannot read the thread or ask an alpha.io member. The responder tests cover identity verification, a successful answer, a failed runner that posts nothing, two responders that do not answer each other in a loop, a token budget that stops an answer, a bubblewrap run that hides a secret in the real home, and one configured responder that answers for two projects. The config tests cover defaults, relative folders, the command runner, and the path layout. The install tests check the systemd unit, the launchd plist, the Task Scheduler XML, the environment file, and the config file. The UI tests start the local server, exercise people, projects, tokens, and the responder config, and check the responder hidden mode. The runner tests check the ACP launch commands and the permission policy. The sandbox tests check the bubblewrap mount set, the real home boundary, and the state overlay.
 
 Live checks.
 
@@ -367,7 +367,15 @@ The local UI:
 node bin/mailbox.js ui --db ~/mailbox/mailbox.db
 ```
 
-It binds to `127.0.0.1`, prints a tokenized URL, and opens the browser. The pages cover the overview, projects and members, people and tokens, thread transcripts, and the responder config. The UI can save the responder config and write the service files. The service buttons use `systemctl --user` on Linux.
+It binds to `127.0.0.1`, prints a tokenized URL, and opens the browser. The pages cover the overview, projects and members, people and tokens, and thread transcripts.
+
+The mailbox UI is central. The responder is a separate client. By default the UI also shows a responder page for a responder on the same machine. On a central mailbox server, start the UI with `--no-responder` so the page is not shown, and pass `--mailbox-url` so the overview shows the public URL:
+
+```sh
+node bin/mailbox.js ui --db ~/mailbox/mailbox.db \
+  --no-responder \
+  --mailbox-url https://mailbox.example.com/mcp
+```
 
 The UI is local admin. It reads the SQLite database directly and issues tokens. Do not expose it on a public interface. It has no remote admin surface.
 

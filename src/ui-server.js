@@ -146,6 +146,8 @@ export async function startUiServer({
   token,
   open = false,
   quiet = false,
+  responder = true,
+  mailboxUrl,
 } = {}) {
   if (!dbPath) throw new Error('dbPath is required');
   if (!LOOPBACK.has(host)) {
@@ -155,6 +157,7 @@ export async function startUiServer({
   const db = openDatabase(dbPath);
   const uiToken = token ?? randomBytes(24).toString('base64url');
   const finalConfigPath = resolve(configPath ?? responderPaths().configPath);
+  const responderEnabled = responder !== false;
 
   const authorized = (req) => {
     const header = req.headers['x-ui-token'];
@@ -163,22 +166,52 @@ export async function startUiServer({
     return cookie.pm_ui === uiToken;
   };
 
+  const responderStatus = () => {
+    const paths = responderPaths();
+    const installed = responderEnabled && existsSync(paths.unitPath);
+    let active = false;
+    if (installed && process.platform === 'linux') {
+      const result = spawnSync('systemctl', ['--user', 'is-active', paths.unitName], {
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      active = result.status === 0;
+    }
+    return {
+      installed,
+      active,
+      unitName: paths.unitName,
+      unitPath: paths.unitPath,
+    };
+  };
+
   const handleApi = async (req, res, path, url) => {
     const method = req.method ?? 'GET';
 
+    if (!responderEnabled && path.startsWith('/api/responder')) {
+      sendJson(res, 404, { error: 'responder is not enabled in this UI' });
+      return;
+    }
+
     if (method === 'GET' && path === '/api/overview') {
       const summaries = status(db);
-      const config = existsSync(finalConfigPath)
-        ? readResponderConfig(finalConfigPath)
-        : null;
       const paths = responderPaths();
+      const config =
+        responderEnabled && existsSync(finalConfigPath)
+          ? readResponderConfig(finalConfigPath)
+          : null;
       sendJson(res, 200, {
         people: listPeople(db),
         projects: summaries.projects,
+        tokens: listTokens(db),
+        responder: responderEnabled,
+        mailboxUrl: mailboxUrl ?? null,
         config,
-        configPath: finalConfigPath,
-        envPath: envPathForConfig(finalConfigPath, paths),
-        unitPath: paths.unitPath,
+        configPath: responderEnabled ? finalConfigPath : null,
+        envPath: responderEnabled
+          ? envPathForConfig(finalConfigPath, paths)
+          : null,
+        unitPath: responderEnabled ? paths.unitPath : null,
         platform: process.platform,
       });
       return;
@@ -279,6 +312,11 @@ export async function startUiServer({
       return;
     }
 
+    if (method === 'GET' && path === '/api/responder/status') {
+      sendJson(res, 200, responderStatus());
+      return;
+    }
+
     if (method === 'GET' && path === '/api/responder') {
       const config = existsSync(finalConfigPath)
         ? readResponderConfig(finalConfigPath)
@@ -289,6 +327,8 @@ export async function startUiServer({
         configPath: finalConfigPath,
         envPath: envPathForConfig(finalConfigPath, paths),
         unitPath: paths.unitPath,
+        mailboxUrl: mailboxUrl ?? null,
+        status: responderStatus(),
         platform: process.platform,
       });
       return;

@@ -277,6 +277,68 @@ code { background: var(--surface-2); border-radius: 5px; font-size: 0.92em; padd
 .toast.ok { background: var(--ok); color: #ffffff; }
 .toast.error { background: var(--danger); color: #ffffff; }
 
+.banner {
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  margin-bottom: 16px;
+  padding: 12px 14px;
+}
+
+.banner strong { display: block; margin-bottom: 2px; }
+
+.checklist { display: grid; gap: 8px; }
+
+.check {
+  align-items: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.check:hover { border-color: var(--accent); text-decoration: none; }
+.check.done { opacity: 0.72; }
+
+.check-mark {
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 22px;
+  font-size: 13px;
+  height: 22px;
+  justify-content: center;
+  margin-top: 1px;
+  width: 22px;
+}
+
+.check.done .check-mark {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.check strong { display: block; font-size: 14px; }
+.check small { color: var(--muted); display: block; font-size: 12.5px; }
+
+.empty {
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 18px;
+  text-align: center;
+}
+
+.empty p { margin: 0 0 10px; }
+
+button:disabled { cursor: not-allowed; opacity: 0.45; }
+button:disabled:hover { background: var(--surface); }
+
 @media (max-width: 860px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid.two, .grid.four { grid-template-columns: 1fr; }

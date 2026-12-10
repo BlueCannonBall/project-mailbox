@@ -54,6 +54,8 @@ Usage:
 Options:
   --db PATH              SQLite database path. Default: MAILBOX_DB or ./mailbox.db
   --config PATH          Responder config file. Default: ~/.config/project-mailbox/responder.json
+  --mailbox-url URL      Public mailbox URL shown in the UI
+  --no-responder         Hide the responder page in the UI
   --name NAME            Project display name
   --display NAME         Person or member display name
   --project P            Project for respond
@@ -238,6 +240,8 @@ async function main() {
     options: {
       db: { type: 'string' },
       config: { type: 'string' },
+      'mailbox-url': { type: 'string' },
+      'no-responder': { type: 'boolean' },
       name: { type: 'string' },
       display: { type: 'string' },
       project: { type: 'string' },
@@ -321,6 +325,8 @@ async function main() {
       port: numberOption(values.port ?? process.env.MAILBOX_UI_PORT, 8788),
       configPath: values.config ? resolve(values.config) : defaultConfigPath(),
       open: values['no-open'] ? false : true,
+      responder: values['no-responder'] ? false : true,
+      mailboxUrl: values['mailbox-url'] ?? process.env.MAILBOX_URL ?? undefined,
     });
 
     console.log(`project-mailbox UI at ${instance.url}`);

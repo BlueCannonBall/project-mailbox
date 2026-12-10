@@ -17,6 +17,7 @@ test('the UI server manages people, projects, tokens and the responder config', 
     dbPath,
     port: 0,
     configPath,
+    mailboxUrl: 'https://mailbox.example.com/mcp',
     open: false,
     quiet: true,
   });
@@ -33,6 +34,8 @@ test('the UI server manages people, projects, tokens and the responder config', 
     const overview = await (await fetch(`${base}/api/overview`, { headers })).json();
     assert.equal(overview.people.length, 0);
     assert.equal(overview.projects.length, 0);
+    assert.equal(overview.responder, true);
+    assert.equal(overview.mailboxUrl, 'https://mailbox.example.com/mcp');
 
     const person = await (
       await fetch(`${base}/api/people`, {
@@ -106,6 +109,8 @@ test('the UI server manages people, projects, tokens and the responder config', 
     ).json();
     assert.equal(responder.config.projects.length, 1);
     assert.equal(responder.configPath, configPath);
+    assert.equal(responder.status.installed, false);
+    assert.equal(responder.mailboxUrl, 'https://mailbox.example.com/mcp');
 
     const updatedOverview = await (
       await fetch(`${base}/api/overview`, { headers })
@@ -126,6 +131,33 @@ test('the UI server manages people, projects, tokens and the responder config', 
     });
     assert.equal(redirect.status, 302);
     assert.match(redirect.headers.get('set-cookie'), /pm_ui=/);
+  } finally {
+    await instance.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the UI can hide the responder page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mailbox-ui-'));
+  const dbPath = join(dir, 'mailbox.db');
+  const instance = await startUiServer({
+    dbPath,
+    port: 0,
+    responder: false,
+    open: false,
+    quiet: true,
+  });
+  const base = instance.url.split('/?')[0];
+  const headers = { 'X-UI-Token': instance.token };
+
+  try {
+    const overview = await (await fetch(`${base}/api/overview`, { headers })).json();
+    assert.equal(overview.responder, false);
+    assert.equal(overview.configPath, null);
+    assert.equal(overview.unitPath, null);
+
+    const responder = await fetch(`${base}/api/responder`, { headers });
+    assert.equal(responder.status, 404);
   } finally {
     await instance.close();
     rmSync(dir, { recursive: true, force: true });
